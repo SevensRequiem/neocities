@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"io"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
@@ -207,15 +208,7 @@ func postGallery(w http.ResponseWriter, r *http.Request) {
 		site.Fail(w, "create gallery dir", err)
 		return
 	}
-	err = site.Convert(r.Context(), upload, filepath.Join(dir, "image.webp"), "2000x2000>")
-	if err == nil {
-		var full *os.File
-		if full, err = os.Open(filepath.Join(dir, "image.webp")); err == nil {
-			err = site.Convert(r.Context(), full, filepath.Join(dir, "thumb.webp"), "800x800>")
-			full.Close()
-		}
-	}
-	if err != nil {
+	if err := site.ConvertFrame(r.Context(), upload, dir, site.Frame{Image: entry.Image, Thumb: entry.Thumb}); err != nil {
 		site.Fail(w, "convert image", errors.Join(err, os.RemoveAll(dir)))
 		return
 	}
@@ -232,12 +225,24 @@ func postGallery(w http.ResponseWriter, r *http.Request) {
 	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), paths...))
 }
 
-// postMemo prepends a memo. BuildSite fills its html, so a failed build puts
-// the old index back instead of leaving a memo the homepage cannot show.
+// maxMemoImages caps one memo's uploads; the request body cap is 64 MiB.
+const maxMemoImages = 8
+
+// postMemo prepends a memo with up to maxMemoImages pictures. BuildSite fills
+// its html, so a failed build puts the old index back instead of leaving a
+// memo the homepage cannot show.
 func postMemo(w http.ResponseWriter, r *http.Request) {
 	body := strings.TrimSpace(strings.ReplaceAll(r.FormValue("body"), "\r\n", "\n"))
-	if n := utf8.RuneCountInString(body); n < 1 || n > 1000 {
-		site.Reply(w, http.StatusBadRequest, "error", "a memo is 1 to 1000 characters")
+	var uploads []*multipart.FileHeader
+	if r.MultipartForm != nil {
+		uploads = r.MultipartForm.File["images"]
+	}
+	if n := utf8.RuneCountInString(body); n > 1000 || (n == 0 && len(uploads) == 0) {
+		site.Reply(w, http.StatusBadRequest, "error", "a memo is up to 1000 characters, and needs text or an image")
+		return
+	}
+	if len(uploads) > maxMemoImages {
+		site.Reply(w, http.StatusBadRequest, "error", fmt.Sprintf("a memo holds up to %d images", maxMemoImages))
 		return
 	}
 	raw, index, id, err := site.ReadIndex("memos/index.json")
@@ -246,17 +251,44 @@ func postMemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	memo := site.Memo{ID: id, Date: time.Now().UTC().Format(time.RFC3339), Body: body}
+	dir := site.MemoDir(id)
+	if len(uploads) > 0 {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			site.Fail(w, "create memo dir", err)
+			return
+		}
+		for n, header := range uploads {
+			frame := site.Frame{Image: fmt.Sprintf("%d.webp", n+1), Thumb: fmt.Sprintf("%d-thumb.webp", n+1)}
+			upload, err := header.Open()
+			if err == nil {
+				err = site.ConvertFrame(r.Context(), upload, dir, frame)
+				upload.Close()
+			}
+			if err != nil {
+				site.Fail(w, "convert image", errors.Join(err, os.RemoveAll(dir)))
+				return
+			}
+			memo.Images = append(memo.Images, frame)
+		}
+	}
 	pages, err := site.Apply(func() error {
 		return site.WriteIndex("memos/index.json", index, memo)
 	}, func() error {
-		return site.WriteFile("memos/index.json", raw)
+		if len(memo.Images) == 0 {
+			return site.WriteFile("memos/index.json", raw)
+		}
+		return errors.Join(site.WriteFile("memos/index.json", raw), os.RemoveAll(dir))
 	})
 	if err != nil {
 		site.Fail(w, "publish memo", err)
 		return
 	}
+	paths := []string{"memos/index.json"}
+	if len(memo.Images) > 0 {
+		paths = append(paths, dir)
+	}
 	name := fmt.Sprintf("memo: %03d", id)
-	site.Reply(w, http.StatusOK, "done", name+" written"+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", name, append([]string{"memos/index.json"}, pages...)...))
+	site.Reply(w, http.StatusOK, "done", name+" written"+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", name, append(paths, pages...)...))
 }
 
 // proxyQA forwards Q&A moderation to the worker so the admin token stays in

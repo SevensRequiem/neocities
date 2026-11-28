@@ -168,10 +168,19 @@
 
         <section class="tab-panel" id="panel-gallery" role="tabpanel" aria-labelledby="tab-gallery" hidden>
           <article class="entry-card gallery-card">
-            <header class="entry-head">
-              <h2 class="panel-title">::GALLERY</h2>
-              <span class="entry-tag" id="gallery-count"></span>
+            <header class="gallery-profile">
+              <span class="gallery-avatar" aria-hidden="true"><span>RQ</span></span>
+              <div class="gallery-who">
+                <h2 class="gallery-handle">requiem<span class="gallery-sub">::GALLERY</span></h2>
+                <ul class="gallery-stats">
+                  <li><b id="gallery-count">--</b> frames</li>
+                  <li><b id="gallery-tags">--</b> tags</li>
+                  <li>since <b id="gallery-since">----</b></li>
+                </ul>
+                <p class="gallery-bio">doodles, screenshots, and whatever else survives the upload.</p>
+              </div>
             </header>
+            <div class="gallery-tabs" aria-hidden="true"><span>&#9638; posts</span></div>
             <div class="gallery-grid" id="gallery-grid">
             </div>
           </article>
@@ -231,14 +240,27 @@
       </aside>
     </main>
 
-    <dialog class="lightbox" id="lightbox">
-      <div class="lightbox-body">
-        <img class="lightbox-img" id="lightbox-img" alt="" />
-        <p class="entry-para" id="lightbox-caption"></p>
-        <footer class="post-foot">
-          <span class="entry-tag" id="lightbox-meta"></span>
-          <form method="dialog"><button class="panel-link">close</button></form>
-        </footer>
+    <dialog class="lightbox viewer" id="lightbox" aria-label="image viewer">
+      <div class="viewer-body">
+        <figure class="viewer-stage">
+          <img class="lightbox-img" id="lightbox-img" alt="" />
+          <button class="viewer-nav viewer-prev" type="button" id="lightbox-prev" aria-label="previous">&lsaquo;</button>
+          <button class="viewer-nav viewer-next" type="button" id="lightbox-next" aria-label="next">&rsaquo;</button>
+          <span class="viewer-dots" id="lightbox-dots" aria-hidden="true"></span>
+        </figure>
+        <aside class="viewer-side">
+          <header class="viewer-head">
+            <span class="gallery-avatar gallery-avatar-small" aria-hidden="true"><span>RQ</span></span>
+            <b class="viewer-name">requiem</b>
+            <span class="entry-tag" id="lightbox-meta"></span>
+          </header>
+          <p class="viewer-caption" id="lightbox-caption"></p>
+          <div class="viewer-tags" id="lightbox-tags"></div>
+          <footer class="viewer-foot">
+            <span class="entry-tag" id="lightbox-count"></span>
+            <form method="dialog"><button class="panel-link">close</button></form>
+          </footer>
+        </aside>
       </div>
     </dialog>
 

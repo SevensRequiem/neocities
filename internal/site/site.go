@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -114,6 +115,33 @@ type Memo struct {
 	Body   string  `json:"body"`
 	HTML   string  `json:"html"`
 	Videos []Video `json:"videos,omitempty"`
+	// Images live in MemoDir(ID); only names are stored so a hand edit cannot
+	// point the homepage outside it.
+	Images []Frame `json:"images,omitempty"`
+}
+
+// Frame is one uploaded picture: the full image and its square-friendly thumb.
+type Frame struct {
+	Image string `json:"image"`
+	Thumb string `json:"thumb"`
+}
+
+// MemoDir is where a memo's images live.
+func MemoDir(id int) string {
+	return fmt.Sprintf("memos/%03d", id)
+}
+
+// ConvertFrame writes f's full image and thumb into dir from one upload.
+func ConvertFrame(ctx context.Context, upload io.Reader, dir string, f Frame) error {
+	if err := Convert(ctx, upload, filepath.Join(dir, f.Image), "2000x2000>"); err != nil {
+		return err
+	}
+	full, err := os.Open(filepath.Join(dir, f.Image))
+	if err != nil {
+		return err
+	}
+	defer full.Close()
+	return Convert(ctx, full, filepath.Join(dir, f.Thumb), "800x800>")
 }
 
 // Video is a YouTube video a memo links to. ID is checked against the 11

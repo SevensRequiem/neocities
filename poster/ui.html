@@ -62,8 +62,9 @@
       </form>
 
       <form class="post-form" id="form-memo" action="/memo" hidden>
-        <label class="field-label">memo, markdown, up to 1000 characters<textarea class="field-input field-memo" name="body" required></textarea></label>
+        <label class="field-label">memo, markdown, up to 1000 characters, optional with images<textarea class="field-input field-memo" name="body"></textarea></label>
         <span class="field-label" id="memo-count">0 / 1000</span>
+        <label class="field-label">images, up to 8, converted to webp<input class="field-input" type="file" name="images" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff" /></label>
         <div class="tag-row">
           <label class="field-check"><input type="checkbox" name="commit" />git commit</label>
           <label class="field-check"><input type="checkbox" name="push" />git push</label>
@@ -74,6 +75,7 @@
       <section class="preview-card" aria-label="preview">
         <h2 class="panel-title">::PREVIEW</h2>
         <img class="preview-img" id="preview-img" alt="" hidden />
+        <div class="preview-grid" id="preview-grid" hidden></div>
         <div class="preview-body" id="preview-body"></div>
       </section>
     </div>

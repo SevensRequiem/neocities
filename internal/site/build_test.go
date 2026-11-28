@@ -365,6 +365,7 @@ func TestBuildSite_RejectsBadInput(t *testing.T) {
 		{"bad memo date", "memos/index.json", `[{"id":1,"date":"now","body":"x"}]`},
 		{"memos not json", "memos/index.json", `{}`},
 		{"escaping frame dir", "gallery/index.json", `[{"id":1,"dir":"../x"}]`},
+		{"escaping memo image", "memos/index.json", `[{"id":1,"date":"2026-01-01T00:00:00Z","body":"x","images":[{"image":"../../index.html","thumb":"1-thumb.webp"}]}]`},
 		{"gallery not json", "gallery/index.json", `[{`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

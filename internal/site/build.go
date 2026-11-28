@@ -45,6 +45,8 @@ var (
 	// Matched against sanitizer output, which always double-quotes attributes.
 	hrefPattern    = regexp.MustCompile(`<a href="([^"]+)"`)
 	youtubeIDShape = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+	// site.js joins these onto MemoDir, so they stay plain file names.
+	memoImageName = regexp.MustCompile(`^[0-9]{1,2}(-thumb)?\.webp$`)
 )
 
 type pageData struct {
@@ -414,6 +416,11 @@ func BuildSite() ([]string, error) {
 			return nil, fmt.Errorf("memos/index.json: memo %d: render markdown: %w", m.ID, err)
 		}
 		memos[n].HTML = string(body)
+		for _, f := range m.Images {
+			if !memoImageName.MatchString(f.Image) || !memoImageName.MatchString(f.Thumb) {
+				return nil, fmt.Errorf("memos/index.json: memo %d: invalid image name %q / %q", m.ID, f.Image, f.Thumb)
+			}
+		}
 		memos[n].Videos = nil
 		// Watch, youtu.be, shorts, live and embed links each become a video.
 		for _, href := range hrefPattern.FindAllSubmatch(body, -1) {

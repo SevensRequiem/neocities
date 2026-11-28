@@ -4,6 +4,7 @@
   var tabs = [document.getElementById('tab-blog'), document.getElementById('tab-gallery'), document.getElementById('tab-memo')];
   var memoCount = document.getElementById('memo-count');
   var previewImg = document.getElementById('preview-img');
+  var previewGrid = document.getElementById('preview-grid');
   var previewBody = document.getElementById('preview-body');
   var statusLine = document.getElementById('status-line');
 
@@ -104,6 +105,17 @@
     URL.revokeObjectURL(previewImg.src);
     previewImg.hidden = !file;
     if (file) previewImg.src = URL.createObjectURL(file);
+    previewGrid.querySelectorAll('img').forEach(function (img) {
+      URL.revokeObjectURL(img.src);
+    });
+    var files = form.elements.images ? Array.from(form.elements.images.files) : [];
+    previewGrid.hidden = !files.length;
+    previewGrid.replaceChildren.apply(previewGrid, files.map(function (f) {
+      var img = document.createElement('img');
+      img.src = URL.createObjectURL(f);
+      img.alt = '';
+      return img;
+    }));
   }
 
   var workspace = document.querySelector('.workspace');

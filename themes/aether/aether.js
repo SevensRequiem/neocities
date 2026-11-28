@@ -609,6 +609,19 @@
       d.forEach(function (m) {
         var md = parse(m.body);
         card(rows('memo ' + pad3(m.id) + ' · ' + stamp(m.date), SM, C.teal, 18, w).concat(blockRows(md.blocks, w)), null, C.teal);
+        var shots = m.images || [], base = ROOT + 'memos/' + pad3(m.id) + '/';
+        var n = Math.min(shots.length, 3), cw = (Math.min(L.view.w - 14, 480) - (n - 1) * 6) / n;
+        for (var i = 0; i < shots.length; i += n) {
+          cells(cw + 6, shots.slice(i, i + n).map(function (f, j) {
+            var im = pic(base + f.thumb);
+            return {
+              x: 14 + j * (cw + 6), w: cw, act: base + f.image,
+              paint: function (x, y, hot) {
+                frameImg(im, x, y, cw, cw, true, hot);
+              }
+            };
+          }));
+        }
         (m.videos || []).forEach(function (v) {
           var im = pic('https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg');
           var vw = Math.min(L.view.w - 14, 480), vh = Math.round(vw * 9 / 16);

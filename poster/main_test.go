@@ -630,6 +630,68 @@ func TestPostMemo_Validation(t *testing.T) {
 	}
 }
 
+func TestPostMemo_Images(t *testing.T) {
+	if _, err := exec.LookPath("magick"); err != nil {
+		t.Skipf("ImageMagick unavailable: %v", err)
+	}
+	var pic bytes.Buffer
+	if err := png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	memoRequest := func(body string, images int) *http.Request {
+		var buf bytes.Buffer
+		form := multipart.NewWriter(&buf)
+		if err := form.WriteField("body", body); err != nil {
+			t.Fatal(err)
+		}
+		for range images {
+			part, err := form.CreateFormFile("images", "upload.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write(pic.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/memo", &buf)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		return req
+	}
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("blog", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testWrite(t, "blog/all.json", "[]\n")
+	testPostDirs(t)
+
+	res := httptest.NewRecorder()
+	postMemo(res, memoRequest("", maxMemoImages+1))
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("too many images: %d %s", res.Code, res.Body.String())
+	}
+	res = httptest.NewRecorder()
+	postMemo(res, memoRequest("", 2))
+	if res.Code != http.StatusOK {
+		t.Fatalf("image-only memo: %d %s", res.Code, res.Body.String())
+	}
+	memos := testReadJSON[[]site.Memo](t, "memos/index.json")
+	want := []site.Frame{{Image: "1.webp", Thumb: "1-thumb.webp"}, {Image: "2.webp", Thumb: "2-thumb.webp"}}
+	if len(memos) != 1 || memos[0].ID != 1 || !reflect.DeepEqual(memos[0].Images, want) {
+		t.Fatalf("memos = %+v", memos)
+	}
+	for _, f := range want {
+		for _, name := range []string{f.Image, f.Thumb} {
+			raw, err := os.ReadFile(filepath.Join("memos/001", name))
+			if err != nil || len(raw) < 12 || string(raw[8:12]) != "WEBP" {
+				t.Errorf("memos/001/%s is not a webp: %v", name, err)
+			}
+		}
+	}
+}
+
 func TestPostMemo_PrependsSanitized(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir("blog", 0o755); err != nil {

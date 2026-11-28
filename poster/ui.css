@@ -45,13 +45,19 @@ body {
   border: 1px solid var(--border);
   text-decoration: none;
   cursor: pointer;
-  transition: border-color 0.3s ease, transform 0.3s ease;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
 .tab-btn:hover,
 .submit-btn:hover {
   border-color: var(--border-bright);
-  transform: translateY(-2px);
+  box-shadow:
+    -1px 0 0 rgba(255, 70, 130, 0.45),
+    1px 0 0 rgba(70, 220, 255, 0.45),
+    -6px 0 10px color-mix(in srgb, currentColor 30%, transparent),
+    6px 0 10px color-mix(in srgb, currentColor 30%, transparent),
+    -18px 0 20px color-mix(in srgb, currentColor 12%, transparent),
+    18px 0 20px color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .tab-btn[aria-selected='true'] {
@@ -158,6 +164,19 @@ body {
 
 .preview-img {
   max-width: 100%;
+  border: 1px solid var(--border);
+}
+
+.preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 4px;
+}
+
+.preview-grid img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
   border: 1px solid var(--border);
 }
 
