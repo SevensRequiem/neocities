@@ -878,6 +878,21 @@ button.panel-link {
   --uplink: var(--text-bright);
 }
 
+.uplink-small {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 4px 10px 4px 8px;
+}
+
+.uplink-small img {
+  width: 20px;
+  height: 20px;
+}
+
+.uplink-pfpcore {
+  --uplink: var(--accent-cyan);
+}
+
 .uplink-discord {
   --uplink: var(--brand-discord);
   background: linear-gradient(135deg, rgba(88, 101, 242, 0.34) 0%, rgba(14, 16, 44, 0.7) 70%);
