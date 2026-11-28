@@ -153,7 +153,7 @@
     return memos.filter(function (memo) {
       return memo.slot === slot;
     }).map(function (memo) {
-      var strip = el('aside', 'memo-strip');
+      var strip = el('aside', 'memo-strip memo-hue-' + ((memo.id - 1) % 7));
       strip.id = 'memo-' + memo.id;
       var head = el('header', 'memo-head');
       var link = el('a', 'memo-id', '◈ MEMO.' + String(memo.id).padStart(3, '0'));
