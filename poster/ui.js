@@ -69,13 +69,37 @@
   });
 
 
+  var previewTimer = 0;
+  var previewSeq = 0;
+
+  function fetchPreview(text) {
+    var seq = ++previewSeq;
+    fetch('/preview', {
+      method: 'POST',
+      headers: { 'X-Poster-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: text })
+    })
+      .then(function (res) {
+        return res.json();
+      })
+      .then(function (out) {
+        if (seq !== previewSeq) return;
+        if (out.error) throw new Error(out.error);
+        previewBody.innerHTML = out.html;
+      })
+      .catch(function (err) {
+        if (seq === previewSeq) previewBody.textContent = 'preview lost: ' + err.message;
+      });
+  }
+
   function renderPreview() {
     var form = forms.filter(function (f) {
       return !f.hidden;
     })[0];
     var text = form.elements.body ? form.elements.body.value : form.elements.caption.value;
-    previewBody.innerHTML = DOMPurify.sanitize(marked.parse(text));
-    memoCount.textContent = forms[2].elements.body.value.length + ' / 1000';
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(fetchPreview, 250, text);
+    memoCount.textContent = [...forms[2].elements.body.value.trim()].length + ' / 1000';
     var file = form.elements.image && form.elements.image.files[0];
     URL.revokeObjectURL(previewImg.src);
     previewImg.hidden = !file;

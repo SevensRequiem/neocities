@@ -54,7 +54,7 @@ type draft struct {
 }
 
 func main() {
-	for _, p := range []string{"blog/all.json", "stories/index.json", "stories/all.json", "memos/index.json", "assets/js/marked.min.js"} {
+	for _, p := range []string{"blog/all.json", "gallery/index.json", "stories/all.json", "memos/index.json"} {
 		if _, err := os.Stat(p); err != nil {
 			fmt.Fprintln(os.Stderr, "run from the site root: go run ./writer")
 			os.Exit(2)
@@ -81,36 +81,26 @@ func main() {
 
 func routes(host, token string) *http.ServeMux {
 	page := template.Must(template.New("ui").Parse(uiHTML))
-	guard := site.Guard(host, token)
+	auth := site.Auth(host, token)
 	mux := http.NewServeMux()
 	site.Mount(mux)
 	mux.Handle("GET /ui.css", http.FileServerFS(uiFiles))
 	mux.Handle("GET /ui.js", http.FileServerFS(uiFiles))
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != host {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		// default-src does not cover framing: any site could frame the UI and
-		// click it into publishing or deleting.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Cache-Control", "no-store")
-		if err := page.Execute(w, map[string]string{"Token": token}); err != nil {
-			slog.Error("render ui", "err", err)
-		}
-	})
-	mux.HandleFunc("GET /library", guard(getLibrary))
-	mux.HandleFunc("POST /drafts", guard(postDraft))
-	mux.HandleFunc("GET /drafts/{id}", guard(getDraft))
-	mux.HandleFunc("PUT /drafts/{id}", guard(putDraft))
-	mux.HandleFunc("DELETE /drafts/{id}", guard(deleteDraft))
-	mux.HandleFunc("GET /drafts/{id}/cover", guard(getCover))
-	mux.HandleFunc("PUT /drafts/{id}/cover", guard(putCover))
-	mux.HandleFunc("DELETE /drafts/{id}/cover", guard(deleteCover))
-	mux.HandleFunc("POST /drafts/{id}/publish", guard(publishDraft))
-	mux.HandleFunc("POST /stories/{id}/edit", guard(editStory))
-	mux.HandleFunc("POST /stories/{id}/unpublish", guard(unpublishStory))
+	mux.HandleFunc("GET /{$}", site.UI(page, host, func() (any, error) {
+		return map[string]string{"Token": token}, nil
+	}))
+	mux.HandleFunc("POST /preview", auth(site.Preview))
+	mux.HandleFunc("GET /library", auth(getLibrary))
+	mux.HandleFunc("POST /drafts", auth(site.Locked(postDraft)))
+	mux.HandleFunc("GET /drafts/{id}", auth(getDraft))
+	mux.HandleFunc("PUT /drafts/{id}", auth(site.Locked(putDraft)))
+	mux.HandleFunc("DELETE /drafts/{id}", auth(site.Locked(deleteDraft)))
+	mux.HandleFunc("GET /drafts/{id}/cover", auth(getCover))
+	mux.HandleFunc("PUT /drafts/{id}/cover", auth(site.Locked(putCover)))
+	mux.HandleFunc("DELETE /drafts/{id}/cover", auth(site.Locked(deleteCover)))
+	mux.HandleFunc("POST /drafts/{id}/publish", auth(site.Locked(publishDraft)))
+	mux.HandleFunc("POST /stories/{id}/edit", auth(site.Locked(editStory)))
+	mux.HandleFunc("POST /stories/{id}/unpublish", auth(site.Locked(unpublishStory)))
 	return mux
 }
 
@@ -185,19 +175,11 @@ func newDraft(d draft) (draft, error) {
 	return d, site.WriteJSON(draftPath(d.ID, ".json"), d)
 }
 
-// readStories returns stories/all.json and stories/index.json as raw bytes
-// for rollback and as raw elements, so fields the writer does not know
-// survive a rewrite, plus the archive decoded.
-func readStories() (archiveRaw, indexRaw []byte, archive, index []json.RawMessage, stories []site.ArchivedStory, err error) {
-	if archiveRaw, err = os.ReadFile("stories/all.json"); err != nil {
-		return
-	}
-	if indexRaw, err = os.ReadFile("stories/index.json"); err != nil {
-		return
-	}
-	err = errors.Join(json.Unmarshal(archiveRaw, &archive), json.Unmarshal(archiveRaw, &stories), json.Unmarshal(indexRaw, &index))
-	if err == nil && (archive == nil || index == nil) {
-		err = errors.New("stories/all.json and stories/index.json must be JSON arrays")
+// readStories returns stories/all.json as site.ReadIndex does, plus decoded.
+// It is the only story file the writer changes; BuildSite derives the rest.
+func readStories() (raw []byte, archive []json.RawMessage, next int, stories []site.ArchivedStory, err error) {
+	if raw, archive, next, err = site.ReadIndex("stories/all.json"); err == nil {
+		err = json.Unmarshal(raw, &stories)
 	}
 	return
 }
@@ -392,8 +374,8 @@ func deleteCover(w http.ResponseWriter, r *http.Request) {
 }
 
 // publishDraft turns a draft into a story, new or an edit of the one it is
-// linked to. Any failure before the draft is deleted puts the story files
-// and both indexes back, so the draft can simply be published again.
+// linked to. Any failure before the draft is deleted puts the cover and
+// stories/all.json back, so the draft can simply be published again.
 func publishDraft(w http.ResponseWriter, r *http.Request) {
 	d, ok := loadDraft(w, r)
 	if !ok {
@@ -412,29 +394,23 @@ func publishDraft(w http.ResponseWriter, r *http.Request) {
 		site.Reply(w, http.StatusBadRequest, "error", "title and body are required")
 		return
 	}
-	archiveRaw, indexRaw, archive, index, stories, err := readStories()
+	raw, archive, next, stories, err := readStories()
 	if err != nil {
 		site.Fail(w, "read stories", err)
 		return
 	}
 
-	now := time.Now().UTC()
-	post := site.StoryPost{
+	post := site.ArchivedStory{StoryPost: site.StoryPost{
 		Title:   title,
 		Tags:    site.SplitTags(d.Tags),
 		Author:  strings.TrimSpace(d.Author),
 		Summary: strings.TrimSpace(d.Summary),
 		Body:    body,
-	}
-	var dir string
-	var oldPost, oldImage []byte
+	}}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var oldImage []byte
 	if d.Story == 0 {
-		post.ID = 1
-		for _, s := range stories {
-			post.ID = max(post.ID, s.ID+1)
-		}
-		post.Date, post.Hex = now.Format(time.RFC3339), site.PostHex(now)
-		dir = site.DirName(post.ID, title)
+		post.ID, post.Date, post.Dir = next, now, site.DirName(next, title)
 	} else {
 		i := slices.IndexFunc(stories, func(s site.ArchivedStory) bool { return s.ID == d.Story })
 		if i < 0 {
@@ -446,24 +422,42 @@ func publishDraft(w http.ResponseWriter, r *http.Request) {
 			site.Fail(w, "read stories", fmt.Errorf("invalid story directory %q", old.Dir))
 			return
 		}
-		post.ID, post.Date, post.Hex, post.Updated = old.ID, old.Date, old.Hex, now.Format(time.RFC3339)
-		dir = old.Dir
-		if oldPost, err = os.ReadFile(filepath.Join("stories", dir, "post.json")); err != nil {
-			site.Fail(w, "read story", err)
-			return
-		}
-		if oldImage, err = os.ReadFile(filepath.Join("stories", dir, "image.webp")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		post.ID, post.Date, post.Hex, post.Updated, post.Dir = old.ID, old.Date, old.Hex, now, old.Dir
+		if oldImage, err = os.ReadFile(filepath.Join("stories", post.Dir, "image.webp")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			site.Fail(w, "read story", err)
 			return
 		}
 	}
-	path := filepath.Join("stories", dir)
-	undo := func() error {
-		err := errors.Join(site.WriteFile("stories/all.json", archiveRaw), site.WriteFile("stories/index.json", indexRaw))
+	path := filepath.Join("stories", post.Dir)
+	if d.Story == 0 {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			site.Fail(w, "create story dir", err)
+			return
+		}
+	}
+	pages, err := site.Apply(func() error {
+		var err error
+		if d.Cover {
+			post.Image = "image.webp"
+			var cover []byte
+			if cover, err = os.ReadFile(draftPath(d.ID, ".webp")); err == nil {
+				err = site.WriteFile(filepath.Join(path, "image.webp"), cover)
+			}
+		} else if err = os.Remove(filepath.Join(path, "image.webp")); errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+		if err != nil {
+			return err
+		}
+		if d.Story == 0 {
+			return site.WriteIndex("stories/all.json", archive, post)
+		}
+		return rewrite("stories/all.json", archive, post.ID, post)
+	}, func() error {
+		err := site.WriteFile("stories/all.json", raw)
 		if d.Story == 0 {
 			return errors.Join(err, os.RemoveAll(path))
 		}
-		err = errors.Join(err, site.WriteFile(filepath.Join(path, "post.json"), oldPost))
 		if oldImage != nil {
 			return errors.Join(err, site.WriteFile(filepath.Join(path, "image.webp"), oldImage))
 		}
@@ -471,49 +465,9 @@ func publishDraft(w http.ResponseWriter, r *http.Request) {
 			err = errors.Join(err, rmErr)
 		}
 		return err
-	}
-	if d.Story == 0 {
-		if err := os.Mkdir(path, 0o755); err != nil {
-			site.Fail(w, "create story dir", err)
-			return
-		}
-	}
-
-	if d.Cover {
-		post.Image = "image.webp"
-		var cover []byte
-		if cover, err = os.ReadFile(draftPath(d.ID, ".webp")); err == nil {
-			err = site.WriteFile(filepath.Join(path, "image.webp"), cover)
-		}
-	} else if err = os.Remove(filepath.Join(path, "image.webp")); errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
-	if err == nil {
-		err = site.WriteJSON(filepath.Join(path, "post.json"), post)
-	}
-	entry := site.StoryEntry{ID: post.ID, Dir: dir, Title: title, Date: post.Date, Tags: post.Tags, Summary: post.Summary, Words: site.Words(body), Image: post.Image}
-	archived := site.ArchivedStory{StoryPost: post, Dir: dir}
-	if err == nil && d.Story == 0 {
-		err = site.WriteIndex("stories/all.json", archive, archived)
-		if err == nil {
-			err = site.WriteIndex("stories/index.json", index, entry)
-		}
-	} else if err == nil {
-		err = rewrite("stories/all.json", archive, post.ID, archived)
-		if err == nil {
-			err = rewrite("stories/index.json", index, post.ID, entry)
-		}
-	}
-	var pages []string
-	if err == nil {
-		pages, err = site.BuildSite()
-	}
+	})
 	if err != nil {
-		err = errors.Join(err, undo())
-		// BuildSite may have written some outputs before failing; rebuilding
-		// from the restored data keeps them from linking a story that is gone.
-		_, rebuildErr := site.BuildSite()
-		site.Fail(w, "publish story", errors.Join(err, rebuildErr))
+		site.Fail(w, "publish story", err)
 		return
 	}
 
@@ -522,9 +476,9 @@ func publishDraft(w http.ResponseWriter, r *http.Request) {
 			slog.Error("remove published draft", "id", d.ID, "err", err)
 		}
 	}
-	paths := append([]string{path, "stories/index.json", "stories/all.json"}, pages...)
+	paths := append([]string{path, "stories/all.json"}, pages...)
 	status := site.Publish(r.Context(), commit, push, "story: "+filepath.ToSlash(path), paths...)
-	respond(w, http.StatusOK, map[string]any{"done": "published " + filepath.ToSlash(path) + status, "dir": dir, "id": post.ID})
+	respond(w, http.StatusOK, map[string]any{"done": "published " + filepath.ToSlash(path) + status, "dir": post.Dir, "id": post.ID})
 }
 
 func loadStory(w http.ResponseWriter, r *http.Request) (site.ArchivedStory, bool) {
@@ -533,7 +487,7 @@ func loadStory(w http.ResponseWriter, r *http.Request) (site.ArchivedStory, bool
 		site.Reply(w, http.StatusNotFound, "error", "no such story")
 		return site.ArchivedStory{}, false
 	}
-	_, _, _, _, stories, err := readStories()
+	_, _, _, stories, err := readStories()
 	if err != nil {
 		site.Fail(w, "read stories", err)
 		return site.ArchivedStory{}, false
@@ -607,7 +561,7 @@ func unpublishStory(w http.ResponseWriter, r *http.Request) {
 	}
 	id := s.ID
 	commit, push, _ := gitFlags(r)
-	archiveRaw, indexRaw, archive, index, _, err := readStories()
+	raw, archive, _, _, err := readStories()
 	if err != nil {
 		site.Fail(w, "read stories", err)
 		return
@@ -623,29 +577,25 @@ func unpublishStory(w http.ResponseWriter, r *http.Request) {
 	path := filepath.Join("stories", s.Dir)
 	trash := draftPath(d.ID, ".unpublished")
 	moved := false
-	err = rewrite("stories/all.json", archive, id, nil)
-	if err == nil {
-		err = rewrite("stories/index.json", index, id, nil)
-	}
-	if err == nil {
-		err = os.Rename(path, trash)
+	pages, err := site.Apply(func() error {
+		if err := rewrite("stories/all.json", archive, id, nil); err != nil {
+			return err
+		}
+		err := os.Rename(path, trash)
 		moved = err == nil
-	}
-	var pages []string
-	if err == nil {
-		pages, err = site.BuildSite()
-	}
-	if err != nil {
-		err = errors.Join(err, site.WriteFile("stories/all.json", archiveRaw), site.WriteFile("stories/index.json", indexRaw), os.Remove(draftPath(d.ID, ".json")))
+		return err
+	}, func() error {
+		err := errors.Join(site.WriteFile("stories/all.json", raw), os.Remove(draftPath(d.ID, ".json")))
 		if rmErr := os.Remove(draftPath(d.ID, ".webp")); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 			err = errors.Join(err, rmErr)
 		}
 		if moved {
 			err = errors.Join(err, os.Rename(trash, path))
 		}
-		// BuildSite may have written outputs without the story before failing.
-		_, rebuildErr := site.BuildSite()
-		site.Fail(w, "unpublish story", errors.Join(err, rebuildErr))
+		return err
+	})
+	if err != nil {
+		site.Fail(w, "unpublish story", err)
 		return
 	}
 	// The story is already out of the site and the commit; a leftover copy
@@ -671,7 +621,7 @@ func unpublishStory(w http.ResponseWriter, r *http.Request) {
 			slog.Error("unlink draft", "id", linked.ID, "err", err)
 		}
 	}
-	paths := append([]string{path, "stories/index.json", "stories/all.json"}, pages...)
+	paths := append([]string{path, "stories/all.json"}, pages...)
 	status := site.Publish(r.Context(), commit, push, "story: unpublish "+filepath.ToSlash(path), paths...)
 	respond(w, http.StatusOK, map[string]any{"done": "unpublished " + filepath.ToSlash(path) + status, "draft": d})
 }

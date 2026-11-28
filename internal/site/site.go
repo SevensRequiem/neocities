@@ -7,11 +7,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"log/slog"
 	"net"
@@ -48,13 +48,14 @@ type BlogPost struct {
 	Date   string   `json:"date"`
 	Tags   []string `json:"tags"`
 	Author string   `json:"author"`
-	Hex    string   `json:"hex"`
+	Hex    string   `json:"hex,omitempty"`
 	Quote  string   `json:"quote"`
 	Image  string   `json:"image"`
 	Body   string   `json:"body"`
 }
 
-// ArchivedPost is one element of blog/all.json.
+// ArchivedPost is one element of blog/all.json, the canonical copy of every
+// post: BuildSite derives blog/index.json and each post.json from it.
 type ArchivedPost struct {
 	BlogPost
 	Dir string `json:"dir"`
@@ -68,16 +69,29 @@ type StoryPost struct {
 	Updated string   `json:"updated,omitempty"`
 	Tags    []string `json:"tags"`
 	Author  string   `json:"author"`
-	Hex     string   `json:"hex"`
+	Hex     string   `json:"hex,omitempty"`
 	Summary string   `json:"summary"`
 	Image   string   `json:"image"`
 	Body    string   `json:"body"`
 }
 
-// ArchivedStory is one element of stories/all.json.
+// ArchivedStory is one element of stories/all.json, the canonical copy of
+// every story.
 type ArchivedStory struct {
 	StoryPost
 	Dir string `json:"dir"`
+}
+
+// GalleryEntry is one element of gallery/index.json, the canonical copy of
+// every frame.
+type GalleryEntry struct {
+	ID      int      `json:"id"`
+	Dir     string   `json:"dir"`
+	Caption string   `json:"caption"`
+	Date    string   `json:"date"`
+	Tags    []string `json:"tags"`
+	Image   string   `json:"image"`
+	Thumb   string   `json:"thumb"`
 }
 
 // StoryEntry is one element of stories/index.json.
@@ -174,25 +188,33 @@ func Convert(ctx context.Context, src io.Reader, dst, geometry string) error {
 	return nil
 }
 
-// ReadIndex returns the index entries and the next free id. Entries stay raw
-// so fields the binaries do not know about survive a rewrite.
-func ReadIndex(path string) ([]json.RawMessage, int, error) {
+// ReadIndex returns a data file's bytes, for rollback, its entries and the
+// next free id. Entries stay raw so fields the binaries do not know about
+// survive a rewrite.
+func ReadIndex(path string) ([]byte, []json.RawMessage, int, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	var entries []json.RawMessage
 	var ids []struct {
 		ID int `json:"id"`
 	}
 	if err := errors.Join(json.Unmarshal(raw, &entries), json.Unmarshal(raw, &ids)); err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, 0, fmt.Errorf("%s: %w", path, err)
+	}
+	// null and [null] decode cleanly but would be written back as entries.
+	if entries == nil {
+		return nil, nil, 0, fmt.Errorf("%s: expected a JSON array", path)
 	}
 	next := 1
-	for _, e := range ids {
-		next = max(next, e.ID+1)
+	for n, e := range entries {
+		if !bytes.HasPrefix(bytes.TrimSpace(e), []byte("{")) {
+			return nil, nil, 0, fmt.Errorf("%s: entry %d is not an object", path, n)
+		}
+		next = max(next, ids[n].ID+1)
 	}
-	return entries, next, nil
+	return raw, entries, next, nil
 }
 
 // WriteIndex writes entry followed by entries, newest first.
@@ -204,17 +226,25 @@ func WriteIndex(path string, entries []json.RawMessage, entry any) error {
 	return WriteJSON(path, all)
 }
 
-// WriteJSON skips HTML escaping so &, < and > stay readable in the index and
-// post files.
 func WriteJSON(path string, v any) error {
+	raw, err := encodeJSON(v)
+	if err != nil {
+		return err
+	}
+	return WriteFile(path, raw)
+}
+
+// encodeJSON skips HTML escaping so &, < and > stay readable in the data
+// files.
+func encodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
-		return err
+		return nil, err
 	}
-	return WriteFile(path, buf.Bytes())
+	return buf.Bytes(), nil
 }
 
 // WriteFile replaces path atomically through a sibling temporary file.
@@ -255,15 +285,6 @@ func SplitTags(s string) []string {
 		}
 	}
 	return tags
-}
-
-// PostHex mirrors the Mongo ObjectID the old site stored in each post's hex
-// field: a 4-byte timestamp followed by 8 random bytes.
-func PostHex(now time.Time) string {
-	oid := make([]byte, 12)
-	binary.BigEndian.PutUint32(oid, uint32(now.Unix()))
-	_, _ = rand.Read(oid[4:])
-	return hex.EncodeToString(oid)
 }
 
 func Reply(w http.ResponseWriter, status int, key, value string) {
@@ -327,34 +348,99 @@ func git(ctx context.Context, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// Guard wraps every writing route. A page on any origin can send requests to
-// a loopback port, so writes need the per-run token in a custom header and
+// Auth wraps every API route. A page on any origin can send requests to a
+// loopback port, so each one needs the per-run token in a custom header and
 // the Host must be ours (DNS rebinding).
-func Guard(host, token string) func(http.HandlerFunc) http.HandlerFunc {
-	var writes sync.Mutex
+func Auth(host, token string) func(http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != host || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Poster-Token")), []byte(token)) != 1 {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			// Index read-modify-write, the build outputs and git's staging area
-			// are shared by every route here and by the other binary: the mutex
-			// orders this process, the flock orders the poster against the writer.
-			writes.Lock()
-			defer writes.Unlock()
-			lock, err := LockSite()
-			if err != nil {
-				Fail(w, "lock site", err)
-				return
-			}
-			defer lock.Close()
 			r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 			defer cancel()
 			next(w, r.WithContext(ctx))
 		}
 	}
+}
+
+var writes sync.Mutex
+
+// Locked wraps every writing route, inside Auth. Index read-modify-write, the
+// build outputs and git's staging area are shared by every writing route and
+// by the other binary: the mutex orders this process, the flock orders the
+// poster against the writer. Reads stay outside it so a slow one cannot stall
+// the other app's writes.
+func Locked(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writes.Lock()
+		defer writes.Unlock()
+		lock, err := LockSite()
+		if err != nil {
+			Fail(w, "lock site", err)
+			return
+		}
+		defer lock.Close()
+		next(w, r)
+	}
+}
+
+// Apply runs change and then BuildSite. If either fails it runs undo and
+// rebuilds from the restored data, because a failed build may already have
+// written outputs that link what was undone.
+func Apply(change, undo func() error) ([]string, error) {
+	err := change()
+	if err == nil {
+		var pages []string
+		if pages, err = BuildSite(); err == nil {
+			return pages, nil
+		}
+	}
+	err = errors.Join(err, undo())
+	_, rebuildErr := BuildSite()
+	return nil, errors.Join(err, rebuildErr)
+}
+
+// UI serves an app's page. default-src does not cover framing: any site could
+// frame the UI and click it into publishing or deleting.
+func UI(page *template.Template, host string, data func() (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		v, err := data()
+		if err != nil {
+			Fail(w, "render ui", err)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := page.Execute(w, v); err != nil {
+			slog.Error("render ui", "err", err)
+		}
+	}
+}
+
+// Preview renders a body with the build's own pipeline, so the editors show
+// what will ship and count words the way the published page does.
+func Preview(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Body string }
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		Reply(w, http.StatusBadRequest, "error", "expected {\"body\": ...} as JSON")
+		return
+	}
+	body, err := render(in.Body)
+	if err != nil {
+		Fail(w, "render preview", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{"html": string(body), "words": len(strings.Fields(plain(body)))})
 }
 
 // LockSite takes the cross-process site lock that orders the poster, the
@@ -410,7 +496,7 @@ func Serve(ln net.Listener, h http.Handler) error {
 func Mount(mux *http.ServeMux) {
 	mux.Handle("GET /assets/", http.FileServer(http.Dir(".")))
 	files := http.StripPrefix("/site", http.FileServer(http.Dir(".")))
-	for _, dir := range []string{"assets", "blog", "gallery", "stories", "memos"} {
+	for _, dir := range []string{"assets", "blog", "gallery", "stories", "memos", "themes"} {
 		mux.Handle("GET /site/"+dir+"/", files)
 	}
 	mux.HandleFunc("GET /site/{$}", func(w http.ResponseWriter, r *http.Request) {

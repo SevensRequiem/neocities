@@ -10,13 +10,11 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"log/slog"
 	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -31,15 +29,12 @@ var uiHTML string
 //go:embed ui.css ui.js
 var uiFiles embed.FS
 
-var (
-	markupRe = regexp.MustCompile("<[^>]*>|[#*`]")
-	qaClient = &http.Client{Timeout: 10 * time.Second}
-)
+var qaClient = &http.Client{Timeout: 10 * time.Second}
 
 func main() {
 	build := flag.Bool("build", false, "rebuild the static blog and story pages, archives, feeds, sitemap, llms.txt and memo html, then exit")
 	flag.Parse()
-	for _, p := range []string{"blog/index.json", "gallery/index.json", "stories/all.json", "memos/index.json", "assets/js/marked.min.js"} {
+	for _, p := range []string{"blog/all.json", "gallery/index.json", "stories/all.json", "memos/index.json"} {
 		if _, err := os.Stat(p); err != nil {
 			fmt.Fprintln(os.Stderr, "run from the site root: go run ./poster")
 			os.Exit(2)
@@ -90,31 +85,20 @@ func main() {
 		os.Exit(1)
 	}
 	page := template.Must(template.New("ui").Parse(uiHTML))
-	guard := site.Guard(host, token)
+	auth := site.Auth(host, token)
 
 	mux := http.NewServeMux()
 	site.Mount(mux)
 	mux.Handle("GET /ui.css", http.FileServerFS(uiFiles))
 	mux.Handle("GET /ui.js", http.FileServerFS(uiFiles))
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != host {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		// default-src does not cover framing: any site could frame the UI and
-		// click it into publishing or deleting.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Cache-Control", "no-store")
+	mux.HandleFunc("GET /{$}", site.UI(page, host, func() (any, error) {
 		raw, err := os.ReadFile("blog/index.json")
 		if err != nil {
-			site.Fail(w, "read blog index", err)
-			return
+			return nil, err
 		}
 		var entries []site.BlogEntry
 		if err := json.Unmarshal(raw, &entries); err != nil {
-			site.Fail(w, "parse blog index", err)
-			return
+			return nil, fmt.Errorf("blog/index.json: %w", err)
 		}
 		uses := map[string]int{}
 		for _, e := range entries {
@@ -125,17 +109,16 @@ func main() {
 		tags := slices.SortedFunc(maps.Keys(uses), func(a, b string) int {
 			return cmp.Or(cmp.Compare(uses[b], uses[a]), cmp.Compare(a, b))
 		})
-		tagJSON, _ := json.Marshal(tags)
-		if err := page.Execute(w, map[string]any{"Token": token, "Tags": string(tagJSON)}); err != nil {
-			slog.Error("render ui", "err", err)
-		}
-	})
-	mux.HandleFunc("POST /blog", guard(postBlog))
-	mux.HandleFunc("POST /gallery", guard(postGallery))
-	mux.HandleFunc("POST /memo", guard(postMemo))
-	mux.HandleFunc("GET /qa/inbox", guard(proxyQA))
-	mux.HandleFunc("PUT /qa/{id}", guard(proxyQA))
-	mux.HandleFunc("DELETE /qa/{id}", guard(proxyQA))
+		tagJSON, err := json.Marshal(tags)
+		return map[string]any{"Token": token, "Tags": string(tagJSON)}, err
+	}))
+	mux.HandleFunc("POST /preview", auth(site.Preview))
+	mux.HandleFunc("POST /blog", auth(site.Locked(postBlog)))
+	mux.HandleFunc("POST /gallery", auth(site.Locked(postGallery)))
+	mux.HandleFunc("POST /memo", auth(site.Locked(postMemo)))
+	mux.HandleFunc("GET /qa/inbox", auth(proxyQA))
+	mux.HandleFunc("PUT /qa/{id}", auth(proxyQA))
+	mux.HandleFunc("DELETE /qa/{id}", auth(proxyQA))
 
 	if err := site.Serve(ln, mux); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -150,48 +133,24 @@ func postBlog(w http.ResponseWriter, r *http.Request) {
 		site.Reply(w, http.StatusBadRequest, "error", "title and body are required")
 		return
 	}
-	index, id, err := site.ReadIndex("blog/index.json")
-	if err != nil {
-		site.Fail(w, "read blog index", err)
-		return
-	}
-	archiveRaw, err := os.ReadFile("blog/all.json")
+	raw, archive, id, err := site.ReadIndex("blog/all.json")
 	if err != nil {
 		site.Fail(w, "read blog archive", err)
 		return
 	}
-	var archive []json.RawMessage
-	if err := json.Unmarshal(archiveRaw, &archive); err != nil {
-		site.Fail(w, "parse blog archive", err)
-		return
+	post := site.ArchivedPost{
+		BlogPost: site.BlogPost{
+			ID:     id,
+			Title:  title,
+			Date:   time.Now().UTC().Format(time.RFC3339),
+			Tags:   site.SplitTags(r.FormValue("tags")),
+			Author: strings.TrimSpace(r.FormValue("author")),
+			Quote:  strings.TrimSpace(r.FormValue("quote")),
+			Body:   body,
+		},
+		Dir: site.DirName(id, title),
 	}
-	if archive == nil {
-		site.Fail(w, "parse blog archive", errors.New("expected a JSON array"))
-		return
-	}
-	for _, post := range archive {
-		if !bytes.HasPrefix(bytes.TrimSpace(post), []byte("{")) {
-			site.Fail(w, "parse blog archive", errors.New("expected post objects"))
-			return
-		}
-	}
-
-	now := time.Now().UTC()
-	entry := site.BlogEntry{
-		ID:      id,
-		Dir:     site.DirName(id, title),
-		Title:   title,
-		Date:    now.Format(time.RFC3339),
-		Tags:    site.SplitTags(r.FormValue("tags")),
-		Excerpt: strings.Join(strings.Fields(markupRe.ReplaceAllString(body, "")), " "),
-	}
-	if len(entry.Excerpt) > 220 {
-		cut := entry.Excerpt[:220]
-		entry.Excerpt = cut[:strings.LastIndexByte(cut, ' ')+1]
-		entry.Excerpt = strings.TrimRight(entry.Excerpt, " ") + "..."
-	}
-
-	dir := filepath.Join("blog", entry.Dir)
+	dir := filepath.Join("blog", post.Dir)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		site.Fail(w, "create post dir", err)
 		return
@@ -199,44 +158,25 @@ func postBlog(w http.ResponseWriter, r *http.Request) {
 	upload, _, err := r.FormFile("image")
 	if err == nil {
 		defer upload.Close()
-		entry.Image = "image.webp"
+		post.Image = "image.webp"
 		if err := site.Convert(r.Context(), upload, filepath.Join(dir, "image.webp"), "2000x2000>"); err != nil {
-			os.RemoveAll(dir)
-			site.Fail(w, "convert image", err)
+			site.Fail(w, "convert image", errors.Join(err, os.RemoveAll(dir)))
 			return
 		}
 	} else if !errors.Is(err, http.ErrMissingFile) {
-		os.RemoveAll(dir)
-		site.Fail(w, "read upload", err)
+		site.Fail(w, "read upload", errors.Join(err, os.RemoveAll(dir)))
 		return
 	}
-
-	post := site.BlogPost{ID: id, Title: title, Date: entry.Date, Tags: entry.Tags, Author: strings.TrimSpace(r.FormValue("author")), Hex: site.PostHex(now), Quote: strings.TrimSpace(r.FormValue("quote")), Image: entry.Image, Body: body}
-	err = site.WriteJSON(filepath.Join(dir, "post.json"), post)
-	if err == nil {
-		err = site.WriteIndex("blog/all.json", archive, site.ArchivedPost{BlogPost: post, Dir: entry.Dir})
-	}
-	if err == nil {
-		err = site.WriteIndex("blog/index.json", index, entry)
-		if err != nil {
-			// Keep the original bytes so a failed publish leaves no archive diff.
-			if rollbackErr := site.WriteFile("blog/all.json", archiveRaw); rollbackErr != nil {
-				err = errors.Join(err, fmt.Errorf("restore blog archive: %w", rollbackErr))
-			}
-		}
-	}
+	pages, err := site.Apply(func() error {
+		return site.WriteIndex("blog/all.json", archive, post)
+	}, func() error {
+		return errors.Join(site.WriteFile("blog/all.json", raw), os.RemoveAll(dir))
+	})
 	if err != nil {
-		site.Fail(w, "write post", errors.Join(err, os.RemoveAll(dir)))
+		site.Fail(w, "publish post", err)
 		return
 	}
-	// The post is the source of truth and is already saved; a failed page
-	// build leaves it in place for `go run ./poster -build` to finish.
-	pages, err := site.BuildSite()
-	if err != nil {
-		site.Fail(w, "build pages", err)
-		return
-	}
-	paths := append([]string{dir, "blog/index.json", "blog/all.json"}, pages...)
+	paths := append([]string{dir, "blog/all.json"}, pages...)
 	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), paths...))
 }
 
@@ -248,26 +188,16 @@ func postGallery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer upload.Close()
-	index, id, err := site.ReadIndex("gallery/index.json")
+	raw, index, id, err := site.ReadIndex("gallery/index.json")
 	if err != nil {
 		site.Fail(w, "read gallery index", err)
 		return
 	}
-
-	now := time.Now().UTC()
-	entry := struct {
-		ID      int      `json:"id"`
-		Dir     string   `json:"dir"`
-		Caption string   `json:"caption"`
-		Date    string   `json:"date"`
-		Tags    []string `json:"tags"`
-		Image   string   `json:"image"`
-		Thumb   string   `json:"thumb"`
-	}{
+	entry := site.GalleryEntry{
 		ID:      id,
 		Dir:     site.DirName(id, caption),
 		Caption: caption,
-		Date:    now.Format(time.RFC3339),
+		Date:    time.Now().UTC().Format(time.RFC3339),
 		Tags:    site.SplitTags(r.FormValue("tags")),
 		Image:   "image.webp",
 		Thumb:   "thumb.webp",
@@ -286,29 +216,20 @@ func postGallery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		os.RemoveAll(dir)
-		site.Fail(w, "convert image", err)
+		site.Fail(w, "convert image", errors.Join(err, os.RemoveAll(dir)))
 		return
 	}
-
-	err = site.WriteJSON(filepath.Join(dir, "post.json"), struct {
-		ID      int      `json:"id"`
-		Caption string   `json:"caption"`
-		Date    string   `json:"date"`
-		Tags    []string `json:"tags"`
-		Hex     string   `json:"hex"`
-		Image   string   `json:"image"`
-		Thumb   string   `json:"thumb"`
-	}{id, caption, entry.Date, entry.Tags, site.PostHex(now), entry.Image, entry.Thumb})
-	if err == nil {
-		err = site.WriteIndex("gallery/index.json", index, entry)
-	}
+	pages, err := site.Apply(func() error {
+		return site.WriteIndex("gallery/index.json", index, entry)
+	}, func() error {
+		return errors.Join(site.WriteFile("gallery/index.json", raw), os.RemoveAll(dir))
+	})
 	if err != nil {
-		os.RemoveAll(dir)
-		site.Fail(w, "write gallery item", err)
+		site.Fail(w, "publish gallery item", err)
 		return
 	}
-	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), dir, "gallery/index.json"))
+	paths := append([]string{dir, "gallery/index.json"}, pages...)
+	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), paths...))
 }
 
 // postMemo prepends a memo. BuildSite fills its html, so a failed build puts
@@ -319,27 +240,19 @@ func postMemo(w http.ResponseWriter, r *http.Request) {
 		site.Reply(w, http.StatusBadRequest, "error", "a memo is 1 to 1000 characters")
 		return
 	}
-	raw, err := os.ReadFile("memos/index.json")
-	if err != nil {
-		site.Fail(w, "read memos", err)
-		return
-	}
-	index, id, err := site.ReadIndex("memos/index.json")
+	raw, index, id, err := site.ReadIndex("memos/index.json")
 	if err != nil {
 		site.Fail(w, "read memos", err)
 		return
 	}
 	memo := site.Memo{ID: id, Date: time.Now().UTC().Format(time.RFC3339), Body: body}
-	if err := site.WriteIndex("memos/index.json", index, memo); err != nil {
-		site.Fail(w, "write memo", err)
-		return
-	}
-	pages, err := site.BuildSite()
+	pages, err := site.Apply(func() error {
+		return site.WriteIndex("memos/index.json", index, memo)
+	}, func() error {
+		return site.WriteFile("memos/index.json", raw)
+	})
 	if err != nil {
-		if rollbackErr := site.WriteFile("memos/index.json", raw); rollbackErr != nil {
-			err = errors.Join(err, fmt.Errorf("restore memos: %w", rollbackErr))
-		}
-		site.Fail(w, "build pages", err)
+		site.Fail(w, "publish memo", err)
 		return
 	}
 	name := fmt.Sprintf("memo: %03d", id)

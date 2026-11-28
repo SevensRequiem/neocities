@@ -16,20 +16,16 @@ func TestBuildSite_RendersCrawlablePages(t *testing.T) {
 	t.Chdir(t.TempDir())
 	testPostDirs(t)
 	testSeed(t)
-	testWrite(t, "blog/index.json", `[
-  {"id":2,"dir":"002-newer","title":"newer <&>","date":"2026-01-02T00:00:00Z","tags":["Deep Tech"],"excerpt":"newer excerpt","image":"image.webp"},
-  {"id":7,"dir":"007-older","title":"older","date":"2026-01-01T00:00:00Z","tags":[],"excerpt":"","image":""}
-]`)
 	testWrite(t, "blog/all.json", `[
-  {"id":2,"dir":"002-newer","title":"newer <&>","date":"2026-01-02T00:00:00Z","tags":["Deep Tech"],"author":"","hex":"","quote":"","image":"image.webp","body":"# Heading\n\nline<br>next <script>alert(1)</script>\n\n[out](https://example.com/) [in](/shrine.html)\n\n| a | b |\n|---|---|\n| 1 | 2 |"},
-  {"id":7,"dir":"007-older","title":"older","date":"2026-01-01T00:00:00Z","tags":[],"author":"guest","hex":"","quote":"","image":"","body":"older body"}
+  {"id":2,"dir":"002-newer","title":"newer <&>","date":"2026-01-02T00:00:00Z","tags":["Deep Tech"],"author":"","hex":"","quote":"said <&>","image":"image.webp","body":"# Heading\n\nline<br>next <script>alert(1)</script>\n\n[out](https://example.com/) [in](/shrine.html)\n\n| a | b |\n|---|---|\n| 1 | 2 |"},
+  {"id":7,"dir":"007-older","title":"older","date":"2026-01-01T00:00:00Z","tags":[],"author":"guest","hex":"0123abcd","quote":"","image":"","body":"older body"}
 ]`)
 
 	changed, err := BuildSite()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"blog/002-newer/index.html", "blog/007-older/index.html", "blog/index.html", "feed.xml", "llms.txt", "sitemap.xml", "stories.xml", "stories/index.html"}
+	want := []string{"blog/002-newer/index.html", "blog/002-newer/post.json", "blog/007-older/index.html", "blog/007-older/post.json", "blog/index.html", "blog/index.json", "feed.xml", "llms.txt", "sitemap.xml", "stories.xml", "stories/index.html"}
 	if !reflect.DeepEqual(changed, want) {
 		t.Fatalf("changed = %v, want %v", changed, want)
 	}
@@ -37,15 +33,31 @@ func TestBuildSite_RendersCrawlablePages(t *testing.T) {
 		t.Fatalf("second build changed %v, %v", changed, err)
 	}
 
+	index := testReadJSON[[]BlogEntry](t, "blog/index.json")
+	wantIndex := []BlogEntry{
+		{2, "002-newer", "newer <&>", "2026-01-02T00:00:00Z", []string{"Deep Tech"}, "Heading line next out in a b 1 2", "image.webp"},
+		{7, "007-older", "older", "2026-01-01T00:00:00Z", []string{}, "older body", ""},
+	}
+	if !reflect.DeepEqual(index, wantIndex) {
+		t.Errorf("blog/index.json = %+v", index)
+	}
+	if got := string(testRead(t, "blog/002-newer/post.json")); !strings.Contains(got, `"quote": "said <&>",`) || strings.Contains(got, `"hex"`) || strings.Contains(got, `"dir"`) {
+		t.Errorf("newer post.json = %s", got)
+	}
+	if got := string(testRead(t, "blog/007-older/post.json")); !strings.Contains(got, `"hex": "0123abcd",`) {
+		t.Errorf("older post.json dropped its hex: %s", got)
+	}
+
 	page := string(testRead(t, "blog/002-newer/index.html"))
 	for _, s := range []string{
 		`<title>newer &lt;&amp;&gt; :: requiem's weblog</title>`,
 		`<link rel="canonical" href="https://requiem.moe/blog/002-newer/" />`,
 		`<meta property="og:image" content="https://requiem.moe/blog/002-newer/image.webp" />`,
-		`<meta name="description" content="newer excerpt" />`,
+		`<meta name="description" content="Heading line next out in a b 1 2" />`,
 		`<meta property="article:tag" content="Deep Tech" />`,
 		`<span class="entry-tag post-tags">#deep-tech</span>`,
 		`<h1 class="post-title">newer &lt;&amp;&gt;</h1>`,
+		`<blockquote class="post-quote">said &lt;&amp;&gt;</blockquote>`,
 		`<h1>Heading</h1>`,
 		`line<br>next`,
 		`<a href="https://example.com/" rel="noreferrer noopener" target="_blank">out</a>`,
@@ -83,7 +95,7 @@ func TestBuildSite_RendersCrawlablePages(t *testing.T) {
 
 	older := string(testRead(t, "blog/007-older/index.html"))
 	for _, s := range []string{
-		`<meta name="description" content="older" />`,
+		`<meta name="description" content="older body" />`,
 		`<meta property="og:image" content="https://requiem.moe/assets/og.jpg" />`,
 		`"author":{"@type":"Person","name":"guest"}`,
 		`rel="prev">newer :: newer &lt;&amp;&gt;</a>`,
@@ -92,8 +104,8 @@ func TestBuildSite_RendersCrawlablePages(t *testing.T) {
 			t.Errorf("older page is missing %q", s)
 		}
 	}
-	if strings.Contains(older, "post-frame") || strings.Contains(older, "post-tags") {
-		t.Error("older page renders an image or tags it does not have")
+	if strings.Contains(older, "post-frame") || strings.Contains(older, "post-tags") || strings.Contains(older, "post-quote") {
+		t.Error("older page renders an image, tags or a quote it does not have")
 	}
 
 	var sitemap struct {
@@ -123,7 +135,7 @@ func TestBuildSite_RendersCrawlablePages(t *testing.T) {
 	}
 
 	llms := string(testRead(t, "llms.txt"))
-	if !strings.Contains(llms, "- [newer <&>](https://requiem.moe/blog/002-newer/): newer excerpt\n- [older](https://requiem.moe/blog/007-older/): older\n") || strings.Contains(llms, "## Stories") {
+	if !strings.Contains(llms, "- [newer <&>](https://requiem.moe/blog/002-newer/): Heading line next out in a b 1 2\n- [older](https://requiem.moe/blog/007-older/): older body\n") || strings.Contains(llms, "## Stories") {
 		t.Errorf("llms.txt post list: %s", llms)
 	}
 	if archive := string(testRead(t, "blog/index.html")); !strings.Contains(archive, `<a class="panel-link" href="./002-newer/">newer &lt;&amp;&gt;</a>`) || !strings.Contains(archive, "2 entries") || !strings.Contains(archive, `href="../stories/">stories</a>`) {
@@ -143,7 +155,6 @@ func TestBuildSite_RendersStoriesAndMemos(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	testWrite(t, "blog/index.json", `[{"id":2,"dir":"002-newer","excerpt":"e2"},{"id":7,"dir":"007-older","excerpt":"e7"}]`)
 	testWrite(t, "blog/all.json", `[
   {"id":2,"dir":"002-newer","title":"p2","date":"2026-01-02T00:00:00Z","tags":[],"body":"b"},
   {"id":7,"dir":"007-older","title":"p7","date":"2026-01-01T00:00:00Z","tags":[],"body":"b"}
@@ -161,13 +172,25 @@ func TestBuildSite_RendersStoriesAndMemos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"memos/index.json", "stories/010-newest/index.html", "stories/004-oldest/index.html", "stories/index.html", "stories.xml"} {
+	for _, path := range []string{"memos/index.json", "stories/010-newest/index.html", "stories/010-newest/post.json", "stories/004-oldest/index.html", "stories/index.html", "stories/index.json", "stories.xml"} {
 		if !slices.Contains(changed, path) {
 			t.Errorf("changed %v misses %s", changed, path)
 		}
 	}
 	if changed, err := BuildSite(); err != nil || len(changed) != 0 {
 		t.Fatalf("second build changed %v, %v", changed, err)
+	}
+
+	entries := testReadJSON[[]StoryEntry](t, "stories/index.json")
+	wantEntries := []StoryEntry{
+		{10, "010-newest", "Night <Rain>", "2026-01-03T00:00:00Z", []string{"Sci Fi"}, "a summary", 7, "image.webp"},
+		{4, "004-oldest", "Old", "2026-01-01T12:00:00Z", []string{}, "", 1, ""},
+	}
+	if !reflect.DeepEqual(entries, wantEntries) {
+		t.Errorf("stories/index.json = %+v", entries)
+	}
+	if post := testReadJSON[StoryPost](t, "stories/010-newest/post.json"); post.Updated != "2026-02-01T10:00:00Z" || post.Title != "Night <Rain>" || !strings.HasPrefix(post.Body, "First scene") {
+		t.Errorf("story post.json = %+v", post)
 	}
 
 	memos := testReadJSON[[]Memo](t, "memos/index.json")
@@ -294,7 +317,6 @@ func TestBuildSite_FeedMergeKeepsNewestTwenty(t *testing.T) {
 		*list = append(*list, fmt.Sprintf(`{"id":%d,"dir":%q,"title":"t","date":"2026-01-%02dT00:00:00Z","tags":[],"body":"b"}`, day, dir, day))
 	}
 	testWrite(t, "blog/all.json", "["+strings.Join(posts, ",")+"]")
-	testWrite(t, "blog/index.json", "[]")
 	testWrite(t, "stories/all.json", "["+strings.Join(stories, ",")+"]")
 	if _, err := BuildSite(); err != nil {
 		t.Fatal(err)
@@ -342,6 +364,8 @@ func TestBuildSite_RejectsBadInput(t *testing.T) {
 		{"bad story updated", "stories/all.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","updated":"later"}]`},
 		{"bad memo date", "memos/index.json", `[{"id":1,"date":"now","body":"x"}]`},
 		{"memos not json", "memos/index.json", `{}`},
+		{"escaping frame dir", "gallery/index.json", `[{"id":1,"dir":"../x"}]`},
+		{"gallery not json", "gallery/index.json", `[{`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -351,7 +375,6 @@ func TestBuildSite_RejectsBadInput(t *testing.T) {
 				}
 			}
 			testSeed(t)
-			testWrite(t, "blog/index.json", "[]")
 			testWrite(t, "blog/all.json", "[]")
 			testWrite(t, tc.path, tc.raw)
 			if changed, err := BuildSite(); err == nil || len(changed) != 0 {
@@ -373,7 +396,6 @@ func TestBuildSite_FeedKeepsNewestTwenty(t *testing.T) {
 		all = append(all, fmt.Sprintf(`{"id":%d,"dir":%q,"title":"p%d","date":"2026-01-%02dT00:00:00Z","tags":[],"author":"","hex":"","quote":"","image":"","body":"b"}`, i, dir, i, i))
 	}
 	testWrite(t, "blog/all.json", "["+strings.Join(all, ",")+"]")
-	testWrite(t, "blog/index.json", "["+strings.Join(all, ",")+"]")
 
 	if _, err := BuildSite(); err != nil {
 		t.Fatal(err)
@@ -419,7 +441,36 @@ func TestWords(t *testing.T) {
 	}
 }
 
-// testSeed writes the empty story and memo data files a real site starts with.
+func TestBuildSite_DerivesFromCanonicalData(t *testing.T) {
+	t.Chdir(t.TempDir())
+	testSeed(t)
+	for _, dir := range []string{"blog/001-long", "gallery/003-frame"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := strings.Repeat("[word](https://example.com/) ", 30) + "雪雪雪 " + strings.Repeat("tail ", 40)
+	testWrite(t, "blog/all.json", fmt.Sprintf(`[{"id":1,"dir":"001-long","title":"Long","date":"2026-01-01T00:00:00Z","tags":[],"body":%q}]`, long))
+	testWrite(t, "blog/001-long/post.json", `{"title":"hand edit nothing reads"}`)
+	testWrite(t, "gallery/index.json", `[{"id":3,"dir":"003-frame","caption":"a <frame>","date":"2026-01-01T00:00:00Z","tags":["x"],"image":"image.webp","thumb":"thumb.webp","future":1}]`)
+	if _, err := BuildSite(); err != nil {
+		t.Fatal(err)
+	}
+	excerpt := testReadJSON[[]BlogEntry](t, "blog/index.json")[0].Excerpt
+	if want := strings.Repeat("word ", 30) + "雪雪雪 " + strings.Repeat("tail ", 11) + "tail..."; excerpt != want {
+		t.Errorf("excerpt = %q, want %q", excerpt, want)
+	}
+	if post := testReadJSON[BlogPost](t, "blog/001-long/post.json"); post.Title != "Long" || post.Body != long {
+		t.Errorf("post.json was not rewritten from all.json: %+v", post)
+	}
+	if got, want := string(testRead(t, "gallery/003-frame/post.json")), "{\n  \"id\": 3,\n  \"caption\": \"a <frame>\",\n  \"date\": \"2026-01-01T00:00:00Z\",\n  \"tags\": [\n    \"x\"\n  ],\n  \"image\": \"image.webp\",\n  \"thumb\": \"thumb.webp\"\n}\n"; got != want {
+		t.Errorf("gallery post.json = %s", got)
+	}
+	if got := string(testRead(t, "gallery/index.json")); !strings.Contains(got, `"future":1`) {
+		t.Errorf("BuildSite rewrote the canonical gallery index: %s", got)
+	}
+}
+
 func TestBuildSite_MemoVideos(t *testing.T) {
 	tests := []struct {
 		name string
@@ -440,7 +491,6 @@ func TestBuildSite_MemoVideos(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			testSeed(t)
-			testWrite(t, "blog/index.json", "[]\n")
 			testWrite(t, "blog/all.json", "[]\n")
 			raw, err := json.Marshal([]Memo{{ID: 1, Date: "2026-01-01T00:00:00Z", Body: tt.body, Videos: []Video{{ID: "stale000000"}}}})
 			if err != nil {
@@ -457,15 +507,18 @@ func TestBuildSite_MemoVideos(t *testing.T) {
 	}
 }
 
+// testSeed writes the empty story, gallery and memo data files a real site
+// starts with.
 func testSeed(t *testing.T) {
 	t.Helper()
-	for _, dir := range []string{"blog", "stories", "memos"} {
+	for _, dir := range []string{"blog", "stories", "gallery", "memos"} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	testWrite(t, "stories/index.json", "[]\n")
 	testWrite(t, "stories/all.json", "[]\n")
+	testWrite(t, "gallery/index.json", "[]\n")
 	testWrite(t, "memos/index.json", "[]\n")
 }
 

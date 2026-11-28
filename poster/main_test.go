@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -25,12 +24,6 @@ import (
 	"neocities/internal/site"
 )
 
-const testIndex = `[
-  {"id":2,"dir":"002-newer","title":"newer","excerpt":"short","future":{"n":9007199254740993}},
-  {"id":7,"dir":"007-older","title":"older","excerpt":"older short"}
-]
-`
-
 const testArchive = `[
   {"id":2,"dir":"002-newer","title":"newer","date":"2026-01-02T00:00:00Z","tags":["old"],"author":"writer","hex":"old-hex","quote":"old quote","image":"image.webp","body":"# Full older body\n\n<&>","future":{"n":9007199254740993,"values":[null,true]}},
   {"id":7,"dir":"007-older","title":"older","date":"2026-01-01T00:00:00Z","tags":[],"author":"","hex":"older-hex","quote":"","image":"","body":"other full body"}
@@ -40,23 +33,20 @@ const testArchive = `[
 func TestPostBlogPrependsFullArchive(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		index   string
 		archive string
 		firstID int
 	}{
-		{"empty", "[]\n", "[]\n", 1},
-		{"existing", testIndex, testArchive, 8},
+		{"empty", "[]\n", 1},
+		{"existing", testArchive, 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			if err := os.Mkdir("blog", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, "blog/index.json", tc.index)
 			testWrite(t, "blog/all.json", tc.archive)
 			testPostDirs(t)
 			for n, title := range []string{"First <&> 雪", "Second post"} {
-				oldIndex := testReadJSON[[]json.RawMessage](t, "blog/index.json")
 				oldArchive := testReadJSON[[]json.RawMessage](t, "blog/all.json")
 				body := "# Heading <&> 雪\n\n" + strings.Repeat("**full markdown** ", 40) + "\n[link](https://example.com/)"
 				res := httptest.NewRecorder()
@@ -67,55 +57,42 @@ func TestPostBlogPrependsFullArchive(t *testing.T) {
 				if res.Code != http.StatusOK {
 					t.Fatalf("POST /blog: %d %s", res.Code, res.Body.String())
 				}
-				index := testReadJSON[[]json.RawMessage](t, "blog/index.json")
 				archive := testReadJSON[[]json.RawMessage](t, "blog/all.json")
-				if len(index) != len(oldIndex)+1 || len(archive) != len(oldArchive)+1 {
-					t.Fatalf("index/archive lengths = %d/%d, want %d/%d", len(index), len(archive), len(oldIndex)+1, len(oldArchive)+1)
+				if len(archive) != len(oldArchive)+1 {
+					t.Fatalf("archive length = %d, want %d", len(archive), len(oldArchive)+1)
 				}
-				for i := range oldIndex {
-					testEqualJSON(t, index[i+1], oldIndex[i])
+				for i := range oldArchive {
 					testEqualJSON(t, archive[i+1], oldArchive[i])
 				}
-				var entry site.BlogEntry
-				if err := json.Unmarshal(index[0], &entry); err != nil {
+				var archived map[string]json.RawMessage
+				if err := json.Unmarshal(archive[0], &archived); err != nil {
 					t.Fatal(err)
 				}
-				if entry.ID != tc.firstID+n || entry.Title != title || entry.Excerpt == body {
-					t.Fatalf("unexpected index entry: %+v", entry)
+				dir := site.DirName(tc.firstID+n, title)
+				want := map[string]any{"id": tc.firstID + n, "dir": dir, "title": title, "tags": []string{"Tech", "雪", "Life"}, "author": "Writer", "quote": "quoted <&>", "body": body, "image": ""}
+				if len(archived) != len(want)+1 {
+					t.Fatalf("archive fields = %d, want %d: %v", len(archived), len(want)+1, archived)
 				}
-				post := testReadJSON[map[string]json.RawMessage](t, filepath.Join("blog", entry.Dir, "post.json"))
-				if len(post) != 9 {
-					t.Fatalf("post fields = %d, want 9: %v", len(post), post)
-				}
-				want := map[string]any{"id": entry.ID, "title": title, "date": entry.Date, "tags": []string{"Tech", "雪", "Life"}, "author": "Writer", "quote": "quoted <&>", "body": body, "image": ""}
 				for key, value := range want {
 					raw, err := json.Marshal(value)
 					if err != nil {
 						t.Fatal(err)
 					}
-					testEqualJSON(t, post[key], raw)
-				}
-				if _, err := time.Parse(time.RFC3339, entry.Date); err != nil {
-					t.Fatal(err)
-				}
-				var postID string
-				if err := json.Unmarshal(post["hex"], &postID); err != nil {
-					t.Fatal(err)
-				}
-				if decoded, err := hex.DecodeString(postID); err != nil || len(decoded) != 12 {
-					t.Fatalf("invalid post hex %q: %v", postID, err)
-				}
-				post["dir"], _ = json.Marshal(entry.Dir)
-				var archived map[string]json.RawMessage
-				if err := json.Unmarshal(archive[0], &archived); err != nil {
-					t.Fatal(err)
-				}
-				if len(archived) != len(post) {
-					t.Fatalf("archive fields = %d, want %d: %v", len(archived), len(post), archived)
-				}
-				for key, raw := range post {
 					testEqualJSON(t, archived[key], raw)
 				}
+				var date string
+				if err := json.Unmarshal(archived["date"], &date); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := time.Parse(time.RFC3339, date); err != nil {
+					t.Fatal(err)
+				}
+				index := testReadJSON[[]site.BlogEntry](t, "blog/index.json")
+				if len(index) != len(archive) || index[0].ID != tc.firstID+n || index[0].Dir != dir || index[0].Title != title || index[0].Date != date ||
+					!strings.HasPrefix(index[0].Excerpt, "Heading <&> 雪 full markdown full") || !strings.HasSuffix(index[0].Excerpt, "...") || len(index[0].Excerpt) > 223 {
+					t.Fatalf("unexpected index entry: %+v", index[0])
+				}
+				testArchiveMatchesPosts(t, "blog")
 			}
 		})
 	}
@@ -141,7 +118,6 @@ func TestPostBlogRejectsInvalidArchive(t *testing.T) {
 			if err := os.Mkdir("blog", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, "blog/index.json", testIndex)
 			if tc.raw != "" {
 				testWrite(t, "blog/all.json", tc.raw)
 			}
@@ -161,23 +137,37 @@ func TestPostBlogRejectsInvalidArchive(t *testing.T) {
 	}
 }
 
+// A failure writing the archive, or any build output, must leave the whole
+// site as it was: the rebuild after the undo puts back what the failed build
+// already wrote.
 func TestPostBlogWriteFailureRollsBack(t *testing.T) {
-	for _, blocked := range []string{"all.json.tmp", "index.json.tmp"} {
+	for _, blocked := range []string{"blog/all.json.tmp", "blog/index.json.tmp", "feed.xml.tmp"} {
 		t.Run(blocked, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			if err := os.MkdirAll(filepath.Join("blog", blocked), 0o755); err != nil {
+			if err := os.Mkdir("blog", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, "blog/index.json", testIndex)
 			testWrite(t, "blog/all.json", testArchive)
-			testWrite(t, filepath.Join("blog", blocked, "keep"), "existing file")
-			before := testTree(t, "blog")
+			testPostDirs(t)
+			if _, err := site.BuildSite(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(blocked, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			testWrite(t, filepath.Join(blocked, "keep"), "existing file")
+			before := testTree(t, ".")
 			res := httptest.NewRecorder()
 			postBlog(res, blogRequest(t, map[string]string{"title": "Write failure", "body": "full body", "commit": "on"}))
 			if res.Code != http.StatusInternalServerError {
 				t.Errorf("POST /blog: %d %s", res.Code, res.Body.String())
 			}
-			if after := testTree(t, "blog"); !reflect.DeepEqual(after, before) {
+			if after := testTree(t, "."); !reflect.DeepEqual(after, before) {
+				for path, raw := range after {
+					if before[path] != raw {
+						t.Errorf("failed post left %s changed", path)
+					}
+				}
 				t.Errorf("failed write did not restore original files")
 			}
 		})
@@ -204,7 +194,6 @@ func TestPostBlogCommitCheckbox(t *testing.T) {
 			if err := os.Mkdir("blog", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, "blog/index.json", testIndex)
 			testWrite(t, "blog/all.json", testArchive)
 			testPostDirs(t)
 			testWrite(t, "unrelated.txt", "original\n")
@@ -245,7 +234,7 @@ func TestPostBlogCommitCheckbox(t *testing.T) {
 			if got := testGit(t, "log", "-1", "--format=%s"); got != "post: blog/008-git-post\n" {
 				t.Errorf("commit subject = %q", got)
 			}
-			paths := "blog/002-newer/index.html\nblog/007-older/index.html\nblog/008-git-post/index.html\nblog/008-git-post/post.json\nblog/all.json\nblog/index.html\nblog/index.json\nfeed.xml\nllms.txt\nsitemap.xml\nstories.xml\nstories/index.html\n"
+			paths := "blog/002-newer/index.html\nblog/002-newer/post.json\nblog/007-older/index.html\nblog/007-older/post.json\nblog/008-git-post/index.html\nblog/008-git-post/post.json\nblog/all.json\nblog/index.html\nblog/index.json\nfeed.xml\nllms.txt\nsitemap.xml\nstories.xml\nstories/index.html\n"
 			if got := testGit(t, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"); got != paths {
 				t.Errorf("committed paths = %q, want %q", got, paths)
 			}
@@ -276,7 +265,6 @@ func TestPostBlogPublishWithoutCommit(t *testing.T) {
 			if err := os.Mkdir("blog", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, "blog/index.json", "[]\n")
 			testWrite(t, "blog/all.json", "[]\n")
 			testPostDirs(t)
 			res := httptest.NewRecorder()
@@ -297,11 +285,9 @@ func TestPostBlogConcurrentRequests(t *testing.T) {
 	if err := os.Mkdir("blog", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	testWrite(t, "blog/index.json", "[]\n")
 	testWrite(t, "blog/all.json", "[]\n")
 	testPostDirs(t)
-	guard := site.Guard("example.com", "test-token")
-	handler := guard(postBlog)
+	handler := site.Auth("example.com", "test-token")(site.Locked(postBlog))
 	const count = 12
 	responses := make([]*httptest.ResponseRecorder, count)
 	start := make(chan struct{})
@@ -341,14 +327,11 @@ func TestPostImageMetadata(t *testing.T) {
 	for _, section := range []string{"blog", "gallery"} {
 		t.Run(section, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			if err := os.Mkdir(section, 0o755); err != nil {
+			if err := os.Mkdir("blog", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, filepath.Join(section, "index.json"), "[]\n")
-			if section == "blog" {
-				testWrite(t, "blog/all.json", "[]\n")
-				testPostDirs(t)
-			}
+			testWrite(t, "blog/all.json", "[]\n")
+			testPostDirs(t)
 			var upload bytes.Buffer
 			if err := png.Encode(&upload, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
 				t.Fatal(err)
@@ -391,10 +374,9 @@ func TestPosterGuardRejectsUnauthorizedWrites(t *testing.T) {
 	if err := os.Mkdir("blog", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	testWrite(t, "blog/index.json", testIndex)
 	testWrite(t, "blog/all.json", testArchive)
 	before := testTree(t, "blog")
-	handler := site.Guard("example.com", "test-token")(postBlog)
+	handler := site.Auth("example.com", "test-token")(site.Locked(postBlog))
 	for _, tc := range []struct{ host, token string }{
 		{"attacker.example", "test-token"},
 		{"example.com", "wrong-token"},
@@ -474,10 +456,15 @@ func testArchiveMatchesPosts(t *testing.T, root string) {
 			t.Fatalf("invalid or duplicate post directory %q", entry.Dir)
 		}
 		seen[entry.Dir] = true
+		// post.json is derived from all.json, so it carries every known field
+		// the archive has; fields a newer schema added stay only in all.json,
+		// and an empty hex is omitted.
 		post := testReadJSON[map[string]json.RawMessage](t, filepath.Join(root, entry.Dir, "post.json"))
 		post["dir"], _ = json.Marshal(entry.Dir)
-		if len(archive[n]) != len(post) {
-			t.Errorf("archive[%d] fields = %d, want %d", n, len(archive[n]), len(post))
+		for key, raw := range archive[n] {
+			if _, ok := post[key]; !ok && key != "future" && !(key == "hex" && string(raw) == `""`) {
+				t.Errorf("archive[%d].%s is missing from post.json", n, key)
+			}
 		}
 		if _, ok := archive[n]["excerpt"]; ok {
 			t.Errorf("archive[%d] has an excerpt", n)
@@ -553,17 +540,18 @@ func blogRequest(t *testing.T, fields map[string]string, images ...[]byte) *http
 }
 
 // testPostDirs creates the directories of the posts in testArchive and the
-// empty story and memo files, which a real site always has and the page
+// empty story, gallery and memo files, which a real site always has and the page
 // build reads and writes into.
 func testPostDirs(t *testing.T) {
 	t.Helper()
-	for _, dir := range []string{"blog/002-newer", "blog/007-older", "stories", "memos"} {
+	for _, dir := range []string{"blog/002-newer", "blog/007-older", "stories", "gallery", "memos"} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	testWrite(t, "stories/index.json", "[]\n")
 	testWrite(t, "stories/all.json", "[]\n")
+	testWrite(t, "gallery/index.json", "[]\n")
 	testWrite(t, "memos/index.json", "[]\n")
 }
 
@@ -621,7 +609,6 @@ func TestPostMemo_Validation(t *testing.T) {
 			if err := os.Mkdir("blog", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, "blog/index.json", "[]\n")
 			testWrite(t, "blog/all.json", "[]\n")
 			testPostDirs(t)
 			res := httptest.NewRecorder()
@@ -648,7 +635,6 @@ func TestPostMemo_PrependsSanitized(t *testing.T) {
 	if err := os.Mkdir("blog", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	testWrite(t, "blog/index.json", "[]\n")
 	testWrite(t, "blog/all.json", "[]\n")
 	testPostDirs(t)
 	testWrite(t, "memos/index.json", `[{"id":4,"date":"2026-01-01T00:00:00Z","body":"older","html":"<p>older</p>\n"}]`)
@@ -682,7 +668,6 @@ func TestPostMemo_BuildFailureRestoresIndex(t *testing.T) {
 	if err := os.Mkdir("blog", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	testWrite(t, "blog/index.json", "[]\n")
 	testWrite(t, "blog/all.json", `[{"id":1,"dir":"../escape","date":"2026-01-01T00:00:00Z"}]`)
 	testPostDirs(t)
 	before := testTree(t, ".")
@@ -710,7 +695,6 @@ func TestPostMemo_Commit(t *testing.T) {
 	if err := os.Mkdir("blog", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	testWrite(t, "blog/index.json", "[]\n")
 	testWrite(t, "blog/all.json", "[]\n")
 	testPostDirs(t)
 	if _, err := site.BuildSite(); err != nil {

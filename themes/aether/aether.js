@@ -20,13 +20,7 @@
     hot: 'rgba(180,140,255,0.11)'
   };
   var SECTIONS = ['weblog', 'memos', 'gallery', 'stories', 'webring', 'uplink', 'about'];
-  var UPLINKS = [
-    ['github', 'browse the code', 'https://github.com/SevensRequiem', 'github.png'],
-    ['youtube', 'watch the channel', 'https://www.youtube.com/@SevensRequiem', 'youtube_small.png'],
-    ['steam', 'view my profile', 'https://steamcommunity.com/id/SevensRequiem', 'steam.png'],
-    ['x', 'follow the feed', 'https://x.com/SevensRequiem', 'x.png'],
-    ['discord', 'join the server', 'https://discord.gg/smEZfvE9Mg', 'discord.png'],
-    ['ko-fi', 'support my work', 'https://ko-fi.com/sevensrequiem', 'kofi.png'],
+  var LOCAL_LINKS = [
     ['rss', 'weblog + stories feed', ROOT + 'feed.xml'],
     ['archive', 'every weblog post', ROOT + 'blog/'],
     ['shrine', 'the shrine', ROOT + 'shrine.html'],
@@ -219,6 +213,43 @@
     gl.bindFramebuffer(gl.FRAMEBUFFER, GL.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, GL.bgTex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  function loadHome() {
+    var base = new URL(ROOT, location.href);
+    function text(el) {
+      return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    }
+    fetch(base)
+      .then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.text();
+      })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var about = doc.querySelector('.info-panel[aria-label="about"]');
+        var note = doc.querySelector('a.side-note');
+        D.home = {
+          uplinks: Array.prototype.map.call(doc.querySelectorAll('.uplink-list a.uplink'), function (a) {
+            var img = a.querySelector('img');
+            return [text(a.querySelector('.uplink-name')), text(a.querySelector('.uplink-sub')), new URL(a.getAttribute('href'), base).href, img && new URL(img.getAttribute('src'), base).href];
+          }),
+          tag: text(about && about.querySelector('.entry-tag')),
+          bio: text(about && about.querySelector('.entry-para')),
+          info: Array.prototype.map.call(about ? about.querySelectorAll('.info-list dt') : [], function (dt) {
+            var dd = dt.nextElementSibling;
+            var a = dd && dd.querySelector('a');
+            return [text(dt), text(dd), dd && dd.classList.contains('info-status'), a && a.getAttribute('href')];
+          }),
+          note: note && [text(note), note.getAttribute('href')]
+        };
+      })
+      .catch(function () {
+        D.home = null;
+      })
+      .then(function () {
+        rebuild = true;
+      });
   }
 
   function load(key, url) {
@@ -578,6 +609,16 @@
       d.forEach(function (m) {
         var md = parse(m.body);
         card(rows('memo ' + pad3(m.id) + ' · ' + stamp(m.date), SM, C.teal, 18, w).concat(blockRows(md.blocks, w)), null, C.teal);
+        (m.videos || []).forEach(function (v) {
+          var im = pic('https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg');
+          var vw = Math.min(L.view.w - 14, 480), vh = Math.round(vw * 9 / 16);
+          add(vh + 10, function (x, y, w2, hot) {
+            frameImg(im, x + 14, y, vw, vh, true, hot);
+            g.font = BODY;
+            g.fillStyle = hot ? C.pink : C.ink;
+            g.fillText('▶ play video ↗', x + 26, y + vh - 14);
+          }, 'https://www.youtube.com/watch?v=' + v.id + (v.start ? '&t=' + v.start + 's' : ''));
+        });
         if (md.links.length) {
           contentH -= 6;
           refs(md.links, 14);
@@ -648,8 +689,9 @@
 
     uplink: function () {
       heading('uplink', 'off-node');
-      UPLINKS.forEach(function (u) {
-        var icon = u[3] && pic(ROOT + 'assets/icons/' + u[3]);
+      if (!ready(D.home && D.home.uplinks, 'index.html')) return;
+      D.home.uplinks.concat(LOCAL_LINKS).forEach(function (u) {
+        var icon = u[3] && pic(u[3]);
         add(46, function (x, y, w, hot) {
           g.fillStyle = hot ? C.hot : C.card;
           g.fillRect(x, y, w, 38);
@@ -676,31 +718,27 @@
 
     about: function () {
       var w = L.view.w;
-      heading('about', 'self-taught dev');
-      flow(rows("I'm just a self-taught dev who loves the soul of the machine. I'm really focusing on my projects & healing.", BODY, C.ink, 22, w));
+      var h = D.home;
+      heading('about', h ? h.tag : '');
+      if (!ready(h && [h], 'index.html')) return;
+      flow(rows(h.bio, BODY, C.ink, 22, w));
       gap(14);
-      [['handle', 'requiem', C.ink], ['status', 'growing', C.teal], ['theme', 'aether :: pure webgl', C.ink]].forEach(function (r) {
-        add(24, function (x, y) {
+      h.info.concat([['theme', 'aether :: pure webgl']]).forEach(function (r) {
+        add(24, function (x, y, w2, hot) {
           g.font = SM;
           g.fillStyle = C.dim;
           g.fillText(r[0], x, y + 16);
           g.font = BODY;
-          g.fillStyle = r[2];
+          g.fillStyle = r[3] ? (hot ? C.pink : C.vio) : r[2] ? C.teal : C.ink;
           g.fillText(r[1], x + 90, y + 16);
-        });
+        }, r[3]);
       });
-      add(24, function (x, y, w2, hot) {
-        g.font = SM;
-        g.fillStyle = C.dim;
-        g.fillText('contact', x, y + 16);
-        g.font = BODY;
-        g.fillStyle = hot ? C.pink : C.vio;
-        g.fillText('admin@requiem.moe', x + 90, y + 16);
-      }, 'mailto:admin@requiem.moe');
       gap(18);
       flow(rows('keys :: 1-7 sections · j / k or arrows scroll · space / shift+space page · esc back', SM, C.dim, 18, w));
-      gap(10);
-      link('ai directed dev :: <2506.14376> ↗', 'https://arxiv.org/abs/2506.14376');
+      if (h.note) {
+        gap(10);
+        link(h.note[0] + ' ↗', h.note[1]);
+      }
     }
   };
 
@@ -745,7 +783,7 @@
       if (i < 0) return notice('no story ' + id + ' on the wire.');
       var s = D.stories[i], w = L.view.w;
       load('storiesFull', ROOT + 'stories/all.json');
-      flow(rows('::STORY.' + pad3(s.id) + ' · ' + day(s.date) + ' · ' + (s.words || 0) + ' words · ' + Math.max(1, Math.round((s.words || 0) / 230)) + ' min', SM, C.dim, 18, w));
+      flow(rows('::STORY.' + pad3(s.id) + ' · ' + day(s.date) + ' · ' + (s.words || 0) + ' words · ' + Math.max(1, Math.floor((s.words || 0) / 230)) + ' min', SM, C.dim, 18, w));
       flow(rows(s.title, BIG, C.ink, 30, w));
       gap(10);
       if (s.image) hero(ROOT + 'stories/' + s.dir + '/' + s.image, 420);
@@ -1134,6 +1172,7 @@
   load('gallery', ROOT + 'gallery/index.json');
   load('stories', ROOT + 'stories/index.json');
   load('ring', RING + 'webring.json');
+  loadHome();
 
   layout();
   initGL();

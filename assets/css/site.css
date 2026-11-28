@@ -971,6 +971,26 @@ button.panel-link {
   color: var(--accent-teal);
 }
 
+.post-quote {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-style: italic;
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+  color: var(--accent-lavender);
+  border-left: 2px solid var(--accent-lavender);
+  background: var(--bg-darker);
+  text-shadow: var(--smear-soft);
+}
+
+.post-quote::before {
+  content: '\201C';
+}
+
+.post-quote::after {
+  content: '\201D';
+}
+
 .post-frame .mosaic-img {
   object-position: 50% 30%;
 }

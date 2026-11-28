@@ -89,11 +89,37 @@
     return Math.max(1, Math.floor(words / 230)) + ' min read';
   }
 
+  var words = 0;
+  var previewTimer = 0;
+  var previewSeq = 0;
+  var previewed = null;
+
+  function fetchPreview() {
+    var body = fields.body.value;
+    if (body === previewed) return;
+    var seq = ++previewSeq;
+    request('POST', '/preview', { body: body })
+      .then(function (out) {
+        if (seq !== previewSeq) return;
+        previewed = body;
+        pvBody.innerHTML = out.html;
+        words = out.words;
+        renderMeta();
+      })
+      .catch(function (err) {
+        if (seq === previewSeq) pvBody.textContent = 'preview lost: ' + err.message;
+      });
+  }
+
   function render() {
     pvHead.textContent = current && current.story ? '::STORY.' + pad(current.story) + ' :: EDIT' : '::STORY.NEW';
     pvTitle.textContent = fields.title.value.trim() || 'untitled';
-    pvBody.innerHTML = DOMPurify.sanitize(marked.parse(fields.body.value));
-    var words = pvBody.innerText.split(/\s+/).filter(Boolean).length;
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(fetchPreview, 250);
+    renderMeta();
+  }
+
+  function renderMeta() {
     var line = words + ' words :: ' + readTime(words);
     wordCount.textContent = line;
     var tags = fields.tags.value

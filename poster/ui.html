@@ -62,7 +62,7 @@
       </form>
 
       <form class="post-form" id="form-memo" action="/memo" hidden>
-        <label class="field-label">memo, markdown, up to 1000 characters<textarea class="field-input field-memo" name="body" maxlength="1000" required></textarea></label>
+        <label class="field-label">memo, markdown, up to 1000 characters<textarea class="field-input field-memo" name="body" required></textarea></label>
         <span class="field-label" id="memo-count">0 / 1000</span>
         <div class="tag-row">
           <label class="field-check"><input type="checkbox" name="commit" />git commit</label>
@@ -88,8 +88,6 @@
 
     <p class="status-line" id="status-line" role="status"></p>
 
-    <script src="/assets/js/marked.min.js"></script>
-    <script src="/assets/js/purify.min.js"></script>
     <script src="/ui.js"></script>
   </body>
 </html>

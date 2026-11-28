@@ -18,19 +18,23 @@ const (
 	testToken = "test-token"
 )
 
-// testSite chdirs into an empty site with every file BuildSite reads.
+// testSite chdirs into an empty site holding the canonical data files and
+// everything a build derives from them.
 func testSite(t *testing.T) http.Handler {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	for _, dir := range []string{"blog", "stories", "memos", draftDir} {
+	for _, dir := range []string{"blog", "stories", "gallery", "memos", draftDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{"blog/index.json", "blog/all.json", "stories/index.json", "stories/all.json", "memos/index.json"} {
+	for _, p := range []string{"blog/all.json", "stories/all.json", "gallery/index.json", "memos/index.json"} {
 		if err := os.WriteFile(p, []byte("[]\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := site.BuildSite(); err != nil {
+		t.Fatal(err)
 	}
 	return routes(testHost, testToken)
 }
@@ -209,7 +213,7 @@ func TestPublish_NewStory(t *testing.T) {
 	}
 	post := readJSON[site.StoryPost](t, "stories/001-rain-song/post.json")
 	if post.ID != 1 || post.Title != "Rain <&> Song" || post.Updated != "" || post.Image != "image.webp" || post.Summary != "a summary" ||
-		strings.Join(post.Tags, "|") != "night|rain" || post.Body != "first scene, five words\n\n---\n\nsecond scene" || len(post.Hex) != 24 {
+		strings.Join(post.Tags, "|") != "night|rain" || post.Body != "first scene, five words\n\n---\n\nsecond scene" || post.Hex != "" {
 		t.Fatalf("post = %+v", post)
 	}
 	index := readJSON[[]site.StoryEntry](t, "stories/index.json")

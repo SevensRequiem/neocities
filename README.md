@@ -2,7 +2,9 @@ my live neocities page & posting automation
 
 ## posting
 
-`go run ./poster` opens a local form for weblog posts, gallery frames and memos. It writes `post.json`, updates the indexes, converts images to webp (`magick` on PATH) and rebuilds the static blog and story pages, `blog/index.html`, `stories/index.html`, `sitemap.xml`, `feed.xml` (weblog posts and stories, newest 20), `stories.xml` (every story) and `llms.txt`. `go run ./poster -build` rebuilds without posting; run it after hand-editing a `post.json`, `stories/all.json`, `memos/index.json` or the templates in `internal/site/`.
+`go run ./poster` opens a local form for weblog posts, gallery frames and memos. It prepends the item to its canonical data file, converts images to webp (`magick` on PATH) and rebuilds. The live preview is rendered by the same goldmark + bluemonday pipeline the build uses (`POST /preview`), so what it shows is what ships.
+
+Four files are canonical: `blog/all.json`, `stories/all.json`, `gallery/index.json` and `memos/index.json`. Edit those, never the derived files. The build regenerates everything else from them: `blog/index.json` and `stories/index.json` (summaries; a weblog excerpt is the first 220 bytes of the rendered, tag-stripped body), every `post.json` (a per-post export, overwritten on each build), the static blog and story pages, `blog/index.html`, `stories/index.html`, `sitemap.xml`, `feed.xml` (weblog posts and stories, newest 20), `stories.xml` (every story) and `llms.txt`. A post's `quote` shows under its title. `go run ./poster -build` rebuilds without posting; run it after hand-editing a canonical file or the templates in `internal/site/`.
 
 Memos are short asides (1-1000 characters of markdown) kept newest first in `memos/index.json`; the homepage places each one between the weblog posts around its timestamp. The build fills each memo's `html` from its `body`, so edit `body` and rebuild. That `html` is the same goldmark + bluemonday output the weblog pages carry, which is why `site.js` inserts it with `innerHTML`; nothing else on the homepage does. A memo sits directly before the first post older than it, so it never moves a post to another page: newer than every post puts it on top of page 1, older than every post puts it at the end of the last page. `#memo-N` opens the page holding memo N and scrolls to it; `#stories` opens the stories tab.
 
@@ -14,11 +16,11 @@ Post a memo from the poster's `memo` tab: body, live preview, commit/push checkb
 
 The deploy workflow uploads `index.html`, `shrine.html`, `robots.txt`, `sitemap.xml`, `feed.xml`, `llms.txt`, `stories.xml` and `assets/`, `blog/`, `gallery/`, `stories/`, `memos/`, `themes/`, and prunes remote files only inside those six directories.
 
-`internal/site` holds what both binaries share: the build and its templates, atomic json writes, image conversion, the git commit/push step and the loopback guard.
+`internal/site` holds what both binaries share: the build and its templates, atomic json writes, image conversion, the git commit/push step, the preview handler and the loopback guard: `Auth` (token, `Host`, body cap, deadline) on every API route, plus `Locked` (in-process mutex and the cross-process `.site.lock`) on the routes that write. A write that fails, or whose build fails, is undone and the site rebuilt, so the derived files match the canonical ones again.
 
 ## stories
 
-`go run ./writer` opens a local app for short fiction, with the poster's security model: it listens on `127.0.0.1` with a per-run token, and every write checks the token and the `Host` header. The sidebar lists drafts (title, last save, word count, `edits ::STORY.NNN` when it's editing a published story) and published stories from `stories/index.json`. The editor has title, tags, summary, author, a cover image, a markdown body and a live preview with word count and read time (words / 230, at least 1 min).
+`go run ./writer` opens a local app for short fiction, with the poster's security model: it listens on `127.0.0.1` with a per-run token, and every write checks the token and the `Host` header. The sidebar lists drafts (title, last save, word count, `edits ::STORY.NNN` when it's editing a published story) and published stories from `stories/index.json`. The editor has title, tags, summary, author, a cover image, a markdown body and a live preview with word count and read time (words / 230 rounded down, at least 1 min). The preview and the word count come from the build's own renderer, so they match the published page.
 
 Drafts live in `writer/drafts/<id>.json` (plus `<id>.webp` for a cover). That directory is gitignored because the repo is public: an unpublished story never gets committed. Draft ids are 16 hex chars and every route checks them before touching disk.
 
@@ -26,19 +28,19 @@ Autosave fires 1 s after the last keystroke, every 30 s while there are unsaved 
 
 | action | does |
 |---|---|
-| publish | needs title and body. A new story gets the next id, `stories/NNN-slug/`, a date and its `post.json` (+ `image.webp`); the draft is deleted. Commits as `story: stories/<dir>` |
+| publish | needs title and body. A new story gets the next id, `stories/NNN-slug/`, a date and an entry in `stories/all.json` (+ `image.webp`); the build writes its `post.json` and index entry; the draft is deleted. Commits as `story: stories/<dir>` |
 | publish update | a draft opened from a published story keeps its id, dir and date, sets `updated` and replaces the cover or drops it |
-| edit | on a published story: reopens the draft already linked to it, or copies `post.json` and the cover into a new one |
-| unpublish | moves the story back into a draft, removes its dir and index entries, rebuilds. Second click to confirm |
+| edit | on a published story: reopens the draft already linked to it, or copies its `stories/all.json` entry and the cover into a new one |
+| unpublish | moves the story back into a draft, removes its dir and its `stories/all.json` entry, rebuilds. Second click to confirm |
 | delete | removes a draft and its cover. Second click to confirm |
 
-A failed publish restores `stories/index.json`, `stories/all.json` and the story dir. Scene breaks are markdown `---`, rendered as `◈ ◈ ◈`.
+A failed publish restores `stories/all.json` and the story dir, then rebuilds the derived files. Scene breaks are markdown `---`, rendered as `◈ ◈ ◈`.
 
 The build turns `stories/all.json` into `stories/<dir>/index.html` (reading layout, newer/older links, `ShortStory` JSON-LD), the list at `stories/index.html`, `stories.xml` (every story, full text) and `/stories/` entries in `sitemap.xml` and `llms.txt`. `feed.xml` mixes weblog posts and stories by date, newest 20, story items tagged `story`. The homepage `stories` tab reads `stories/index.json`.
 
 ## themes
 
-`themes/<name>/` holds alternate front ends that read the same data as the homepage (`blog/index.json`, `blog/all.json`, `memos/index.json`, `gallery/index.json`, `stories/*.json`, the webring from GitHub) through `../../`, so they need no build step.
+`themes/<name>/` holds alternate front ends that read the same data as the homepage (`blog/index.json`, `blog/all.json`, `memos/index.json`, `gallery/index.json`, `stories/*.json`, the webring from GitHub) through `../../`, so they need no build step. Aether also reads the uplinks, bio, info rows and side note out of the homepage's own `index.html`, so a profile change is one edit there.
 
 `themes/aether/` draws the whole site in WebGL: a fragment shader renders the sky, utility poles and wires with signal pulses, the UI is rasterized into a texture, and a post pass adds blur behind panels, barrel warp, chromatic fringe, scanlines and grain. Hash routes (`#/weblog`, `#/memos`, `#/post/122`, `#/story/3`, `#/frame/7`) keep the back button working. Keys: `1`-`7` sections, `j`/`k` or arrows scroll, space pages, esc goes back. The background drops to a lower resolution after two 2 s windows under 40 fps. Without WebGL it shows a link to the plain site.
 
@@ -70,7 +72,7 @@ To preview a tier: `sessionStorage.setItem('fx-tier', '2'); sessionStorage.setIt
 |---|---|---|
 | `GET /qa?before=<cursor>` | public | answered questions, newest first: `{ total, items, next }`, `next` is the cursor for the next page or `null` |
 | `POST /qa` | public | `{ "question": "..." }`, 1-500 characters, 3 per minute per IP. A filled `website` honeypot gets a silent 204 and nothing is stored |
-| `GET /qa/inbox` | bearer | the newest 200 questions, unanswered first |
+| `GET /qa/inbox` | bearer | up to 200 questions: unanswered first, then newest |
 | `PUT /qa/<id>` | bearer | `{ "answer": "..." }`, 1-4000 characters; editing an answer keeps its original answered time |
 | `DELETE /qa/<id>` | bearer | removes the question |
 

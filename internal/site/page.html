@@ -60,6 +60,9 @@
             <span class="entry-tag post-tags">{{.}}</span>
 {{- end}}
           </div>
+{{- with .Post.Quote}}
+          <blockquote class="post-quote">{{.}}</blockquote>
+{{- end}}
           <div class="post-body">{{.Body}}</div>
           <footer class="post-foot">
 {{- with .Newer}}

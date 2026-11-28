@@ -6,9 +6,11 @@ import (
 	"embed"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"html"
 	"html/template"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,12 +34,14 @@ var (
 	pageTmpl = template.Must(template.ParseFS(pageFiles, "*.html"))
 	markdown = goldmark.New(goldmark.WithExtensions(extension.GFM), goldmark.WithRendererOptions(gmhtml.WithUnsafe()))
 	// Old bodies carry raw <br> and <a>, so raw HTML is rendered and then
-	// sanitized, the same split the site had with marked and DOMPurify.
+	// sanitized. The editors preview through Preview so they show this exact
+	// output.
 	sanitizer = bluemonday.UGCPolicy().
 			RequireNoFollowOnLinks(false).
 			RequireNoReferrerOnFullyQualifiedLinks(true).
 			AddTargetBlankToFullyQualifiedLinks(true)
-	textOnly = bluemonday.StrictPolicy().AddSpaceWhenStrippingTag(true)
+	textOnly = bluemonday.StrictPolicy()
+	blockTag = regexp.MustCompile(`(?i)</?(?:p|br|hr|h[1-6]|li|ul|ol|dl|dt|dd|blockquote|pre|table|thead|tbody|tr|td|th|div|figure|figcaption|details|summary|img|video|iframe)\b[^>]*>`)
 	// Matched against sanitizer output, which always double-quotes attributes.
 	hrefPattern    = regexp.MustCompile(`<a href="([^"]+)"`)
 	youtubeIDShape = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
@@ -128,12 +132,17 @@ func render(body string) ([]byte, error) {
 	return sanitizer.SanitizeBytes(md.Bytes()), nil
 }
 
-// Words counts the words a reader sees: markdown and HTML syntax, link
-// targets and scene-break rules do not count.
+// plain is the text a reader sees in rendered markdown: no markup, link
+// targets or scene-break rules. Block tags and <br> become spaces so the words
+// either side stay apart; inline tags vanish so "<em>x</em>." stays "x.".
+func plain(rendered []byte) string {
+	return html.UnescapeString(textOnly.Sanitize(blockTag.ReplaceAllString(string(rendered), " $0")))
+}
+
 func Words(body string) int {
 	// goldmark cannot fail writing to a buffer.
 	rendered, _ := render(body)
-	return len(strings.Fields(html.UnescapeString(textOnly.Sanitize(string(rendered)))))
+	return len(strings.Fields(plain(rendered)))
 }
 
 func hashTags(tags []string) string {
@@ -168,20 +177,21 @@ func newFeed(title, link, self, description string, items []rssItem) rssFeed {
 	}
 }
 
-// BuildSite renders every crawlable view of the weblog and the stories from
-// blog/all.json, blog/index.json, stories/all.json and memos/index.json, fills
-// each memo's html, and returns the paths whose bytes changed, so a commit
-// only picks up what this build touched. Nothing is written unless every
-// input parses.
+// BuildSite derives everything else from the canonical data files:
+// blog/all.json, stories/all.json, gallery/index.json and memos/index.json.
+// It writes the summary indexes the homepage reads, each post.json, the
+// crawlable pages, feeds, sitemap and llms.txt, fills each memo's html, and
+// returns the paths whose bytes changed, so a commit only picks up what this
+// build touched. Nothing is written unless every input parses.
 func BuildSite() ([]string, error) {
 	var posts []ArchivedPost
-	var entries []BlogEntry
 	var stories []ArchivedStory
+	var frames []GalleryEntry
 	var memos []Memo
 	for _, in := range []struct {
 		path string
 		v    any
-	}{{"blog/all.json", &posts}, {"blog/index.json", &entries}, {"stories/all.json", &stories}, {"memos/index.json", &memos}} {
+	}{{"blog/all.json", &posts}, {"stories/all.json", &stories}, {"gallery/index.json", &frames}, {"memos/index.json", &memos}} {
 		raw, err := os.ReadFile(in.path)
 		if err != nil {
 			return nil, err
@@ -190,12 +200,15 @@ func BuildSite() ([]string, error) {
 			return nil, fmt.Errorf("%s: %w", in.path, err)
 		}
 	}
-	excerpts := map[string]string{}
-	for _, e := range entries {
-		excerpts[e.Dir] = e.Excerpt
-	}
 
 	files := map[string][]byte{}
+	addJSON := func(path string, v any) error {
+		raw, err := encodeJSON(v)
+		files[path] = raw
+		return err
+	}
+	entries := make([]BlogEntry, 0, len(posts))
+	storyEntries := make([]StoryEntry, 0, len(stories))
 	postItems := make([]rssItem, 0, 20)
 	storyItems := make([]rssItem, 0, len(stories))
 	urls := []sitemapURL{{Loc: siteURL}, {Loc: siteURL + "shrine.html"}, {Loc: siteURL + "blog/"}, {Loc: siteURL + "stories/"}}
@@ -218,6 +231,16 @@ func BuildSite() ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: render markdown: %w", p.Dir, err)
 		}
+		excerpt := strings.Join(strings.Fields(plain(body)), " ")
+		if len(excerpt) > 220 {
+			// Cutting at a space keeps a multibyte character whole.
+			cut := excerpt[:220]
+			excerpt = strings.TrimRight(cut[:strings.LastIndexByte(cut, ' ')+1], " ") + "..."
+		}
+		entries = append(entries, BlogEntry{p.ID, p.Dir, p.Title, p.Date, p.Tags, excerpt, p.Image})
+		if err := addJSON(filepath.Join("blog", p.Dir, "post.json"), p.BlogPost); err != nil {
+			return nil, err
+		}
 		url := siteURL + "blog/" + p.Dir + "/"
 		image := siteURL + "assets/og.jpg"
 		if p.Image != "" {
@@ -227,7 +250,7 @@ func BuildSite() ([]string, error) {
 			Post:        p,
 			URL:         url,
 			Author:      cmp.Or(p.Author, "requiem"),
-			Description: cmp.Or(excerpts[p.Dir], p.Title),
+			Description: cmp.Or(excerpt, p.Title),
 			Image:       image,
 			Stamp:       date.Format("2006.01.02"),
 			Tags:        hashTags(p.Tags),
@@ -311,7 +334,11 @@ func BuildSite() ([]string, error) {
 		if s.Image != "" {
 			image = url + s.Image
 		}
-		words := Words(s.Body)
+		words := len(strings.Fields(plain(body)))
+		storyEntries = append(storyEntries, StoryEntry{s.ID, s.Dir, s.Title, s.Date, s.Tags, s.Summary, words, s.Image})
+		if err := addJSON(filepath.Join("stories", s.Dir, "post.json"), s.StoryPost); err != nil {
+			return nil, err
+		}
 		d := storyData{
 			Story:       s,
 			URL:         url,
@@ -422,14 +449,26 @@ func BuildSite() ([]string, error) {
 			memos[n].Videos = append(memos[n].Videos, v)
 		}
 	}
-	var memoJSON bytes.Buffer
-	enc := json.NewEncoder(&memoJSON)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(memos); err != nil {
-		return nil, err
+	for _, f := range frames {
+		if !ValidDir(f.Dir) {
+			return nil, fmt.Errorf("gallery/index.json: invalid frame directory %q", f.Dir)
+		}
+		if err := addJSON(filepath.Join("gallery", f.Dir, "post.json"), struct {
+			ID      int      `json:"id"`
+			Caption string   `json:"caption"`
+			Date    string   `json:"date"`
+			Tags    []string `json:"tags"`
+			Image   string   `json:"image"`
+			Thumb   string   `json:"thumb"`
+		}{f.ID, f.Caption, f.Date, f.Tags, f.Image, f.Thumb}); err != nil {
+			return nil, err
+		}
 	}
-	files["memos/index.json"] = memoJSON.Bytes()
+	for path, v := range map[string]any{"memos/index.json": memos, "blog/index.json": entries, "stories/index.json": storyEntries} {
+		if err := addJSON(path, v); err != nil {
+			return nil, err
+		}
+	}
 
 	var archive bytes.Buffer
 	if err := pageTmpl.ExecuteTemplate(&archive, "archive.html", rows); err != nil {
@@ -476,16 +515,19 @@ func BuildSite() ([]string, error) {
 		files[path] = append([]byte(xml.Header), append(raw, '\n')...)
 	}
 
+	// A failed write does not stop the rest, so the rebuild Apply runs after an
+	// undo puts back every output it can reach.
 	var changed []string
-	for path, data := range files {
-		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+	var errs []error
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, files[path]) {
 			continue
 		}
-		if err := WriteFile(path, data); err != nil {
-			return changed, err
+		if err := WriteFile(path, files[path]); err != nil {
+			errs = append(errs, err)
+			continue
 		}
 		changed = append(changed, path)
 	}
-	slices.Sort(changed)
-	return changed, nil
+	return changed, errors.Join(errs...)
 }

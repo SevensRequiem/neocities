@@ -2,6 +2,7 @@ package site
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -43,10 +45,10 @@ func TestWriteFile_FailurePreservesFiles(t *testing.T) {
 	}
 }
 
-func TestGuard_RejectsUnauthorized(t *testing.T) {
+func TestAuth_RejectsUnauthorized(t *testing.T) {
 	t.Chdir(t.TempDir())
 	calls := 0
-	handler := Guard("example.com", "test-token")(func(w http.ResponseWriter, r *http.Request) {
+	handler := Auth("example.com", "test-token")(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if _, ok := r.Context().Deadline(); !ok {
 			t.Error("guarded request has no deadline")
@@ -74,11 +76,14 @@ func TestGuard_RejectsUnauthorized(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("handler ran %d times, want 1", calls)
 	}
+	if _, err := os.Stat(".site.lock"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Auth alone took the site lock: %v", err)
+	}
 }
 
 // The poster and the writer are separate processes; a write in one must wait
 // for a write in the other.
-func TestGuard_WaitsForOtherProcessLock(t *testing.T) {
+func TestLocked_WaitsForOtherProcessLock(t *testing.T) {
 	t.Chdir(t.TempDir())
 	other, err := os.OpenFile(".site.lock", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -89,12 +94,10 @@ func TestGuard_WaitsForOtherProcessLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := make(chan struct{})
-	handler := Guard("example.com", "test-token")(func(w http.ResponseWriter, r *http.Request) {
+	handler := Locked(func(w http.ResponseWriter, r *http.Request) {
 		close(ran)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/memo", nil)
-	req.Host = "example.com"
-	req.Header.Set("X-Poster-Token", "test-token")
 	done := make(chan struct{})
 	go func() {
 		handler(httptest.NewRecorder(), req)
@@ -147,7 +150,10 @@ func TestValidDir(t *testing.T) {
 
 func TestMount_ServesRootFiles(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, file := range []string{"shrine.html", "feed.xml", "stories.xml", "sitemap.xml", "llms.txt", "index.html", "secret.txt"} {
+	if err := os.MkdirAll("themes/aether", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"shrine.html", "feed.xml", "stories.xml", "sitemap.xml", "llms.txt", "index.html", "secret.txt", "themes/aether/index.html"} {
 		testWrite(t, file, file)
 	}
 	mux := http.NewServeMux()
@@ -155,11 +161,51 @@ func TestMount_ServesRootFiles(t *testing.T) {
 	for path, want := range map[string]int{
 		"/site/shrine.html": http.StatusOK, "/site/feed.xml": http.StatusOK, "/site/stories.xml": http.StatusOK,
 		"/site/sitemap.xml": http.StatusOK, "/site/llms.txt": http.StatusOK, "/site/secret.txt": http.StatusNotFound,
+		"/site/themes/aether/": http.StatusOK,
 	} {
 		res := httptest.NewRecorder()
 		mux.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
 		if res.Code != want {
 			t.Errorf("GET %s = %d, want %d", path, res.Code, want)
+		}
+	}
+}
+
+func TestPreview_MatchesBuild(t *testing.T) {
+	body := "| a |\n|---|\n| 1 |\n\nhttps://example.com/ <script>alert(1)</script> two words"
+	res := httptest.NewRecorder()
+	Preview(res, httptest.NewRequest(http.MethodPost, "/preview", strings.NewReader(`{"body":`+strconv.Quote(body)+`}`)))
+	var out struct {
+		HTML  string
+		Words int
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || res.Code != http.StatusOK {
+		t.Fatalf("preview: %d %s", res.Code, res.Body.String())
+	}
+	want, _ := render(body)
+	if out.HTML != string(want) || out.Words != Words(body) || !strings.Contains(out.HTML, "<td>1</td>") || strings.Contains(out.HTML, "alert") {
+		t.Errorf("preview = %+v, want html %q and %d words", out, want, Words(body))
+	}
+	res = httptest.NewRecorder()
+	Preview(res, httptest.NewRequest(http.MethodPost, "/preview", strings.NewReader("{")))
+	if res.Code != http.StatusBadRequest {
+		t.Errorf("bad preview body: %d", res.Code)
+	}
+}
+
+func TestReadIndex(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for raw, want := range map[string]int{"[]": 1, `[{"id":4},{"id":9,"x":[1]}]`: 10, "null": 0, "[null]": 0, "[1]": 0, "{}": 0, "[] {}": 0} {
+		testWrite(t, "i.json", raw)
+		got, entries, next, err := ReadIndex("i.json")
+		if want == 0 {
+			if err == nil {
+				t.Errorf("ReadIndex(%s) accepted it", raw)
+			}
+			continue
+		}
+		if err != nil || next != want || string(got) != raw || len(entries) != strings.Count(raw, "{") {
+			t.Errorf("ReadIndex(%s) = %q, %d entries, next %d, %v", raw, got, len(entries), next, err)
 		}
 	}
 }
