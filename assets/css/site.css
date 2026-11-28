@@ -751,13 +751,6 @@ button.panel-link {
   color: var(--text-bright);
 }
 
-.gallery-bio {
-  margin: 0;
-  font-size: 10px;
-  line-height: 1.6;
-  color: var(--text);
-}
-
 .gallery-tabs {
   display: flex;
   justify-content: center;
