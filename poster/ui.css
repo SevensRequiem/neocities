@@ -164,9 +164,10 @@ body {
 
 .preview-frame {
   width: 100%;
-  min-height: 72vh;
-  background: #020306;
+  height: 70vh;
+  min-height: 420px;
   border: 1px solid var(--border);
+  background: #05060b;
 }
 
 .tag-row {

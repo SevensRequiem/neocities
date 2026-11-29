@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="poster-token" content="{{.Token}}" />
     <meta name="poster-tags" content="{{.Tags}}" />
-    <meta name="poster-next" content="{{.NextPost}} {{.NextMemo}}" />
     <title>poster</title>
     <link rel="stylesheet" href="/ui.css" />
   </head>
@@ -42,11 +41,10 @@
       </form>
 
       <form class="post-form" id="form-share" action="/share" hidden>
-        <label class="field-label">text, markdown, up to 1000 characters. the memo body and every frame's caption<textarea class="field-input field-memo" name="body"></textarea></label>
-        <span class="field-label" id="memo-count">0 / 1000</span>
-        <label class="field-label">images, up to 8, each one a gallery frame<input class="field-input" type="file" name="images" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff" /></label>
+        <label class="field-label">text, markdown, up to 1000 characters, required without files<textarea class="field-input field-memo" name="body"></textarea></label>
+        <span class="field-label" id="share-count">0 / 1000</span>
         <div class="field-label tag-builder">
-          gallery tags
+          tags
           <div class="tag-row tag-picked"></div>
           <div class="tag-row tag-common"></div>
           <div class="tag-row">
@@ -55,8 +53,8 @@
           </div>
           <input type="hidden" name="tags" />
         </div>
+        <label class="field-label">files, up to 8: images, gifs and videos. with files this is a gallery post, without it is a memo<input class="field-input" type="file" name="media" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff,.mp4,.m4v,.mov,.webm,.mkv" /></label>
         <div class="tag-row">
-          <label class="field-check"><input type="checkbox" name="memo" checked />post as memo</label>
           <label class="field-check"><input type="checkbox" name="commit" />git commit</label>
           <label class="field-check"><input type="checkbox" name="push" />git push</label>
         </div>
