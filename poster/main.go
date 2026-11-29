@@ -197,7 +197,7 @@ func postBlog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	paths := append([]string{dir, "blog/all.json"}, pages...)
-	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), paths...))
+	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("merge") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), paths...))
 }
 
 // maxFiles caps one post's uploads.
@@ -237,7 +237,7 @@ func postShare(w http.ResponseWriter, r *http.Request) {
 		site.Reply(w, http.StatusBadRequest, "error", "write something or attach a file")
 		return
 	}
-	commit, push := r.FormValue("commit") != "", r.FormValue("push") != ""
+	commit, merge, push := r.FormValue("commit") != "", r.FormValue("merge") != "", r.FormValue("push") != ""
 	date := time.Now().UTC().Format(time.RFC3339)
 
 	if len(uploads) == 0 {
@@ -262,7 +262,7 @@ func postShare(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name := fmt.Sprintf("memo: %03d", id)
-		site.Reply(w, http.StatusOK, "done", name+" written"+site.Publish(r.Context(), commit, push, name, append([]string{"memos/index.json"}, pages...)...))
+		site.Reply(w, http.StatusOK, "done", name+" written"+site.Publish(r.Context(), commit, merge, push, name, append([]string{"memos/index.json"}, pages...)...))
 		return
 	}
 
@@ -341,7 +341,7 @@ func postShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := "post: " + filepath.ToSlash(dir)
-	site.Reply(w, http.StatusOK, "done", fmt.Sprintf("%s written, %d file(s)%s", name, len(media), site.Publish(r.Context(), commit, push, name, append([]string{dir, "gallery/index.json"}, pages...)...)))
+	site.Reply(w, http.StatusOK, "done", fmt.Sprintf("%s written, %d file(s)%s", name, len(media), site.Publish(r.Context(), commit, merge, push, name, append([]string{dir, "gallery/index.json"}, pages...)...)))
 }
 
 // proxyQA forwards Q&A moderation to the worker so the admin token stays in

@@ -373,9 +373,11 @@
           if (out.error) throw new Error(out.error);
           statusLine.textContent = out.done;
           var commit = form.elements.commit.checked;
+          var merge = form.elements.merge.checked;
           var push = form.elements.push.checked;
           form.reset();
           form.elements.commit.checked = commit;
+          form.elements.merge.checked = merge;
           form.elements.push.checked = push;
           renderPreview();
         })

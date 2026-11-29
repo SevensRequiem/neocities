@@ -253,7 +253,7 @@ func TestPublish_CommitsRemovedPaths(t *testing.T) {
 	testWrite(t, "stories/index.json", "[]")
 	testWrite(t, "unrelated.txt", "changed")
 
-	status := Publish(t.Context(), true, false, "story: stories/001-gone", "stories/001-gone", "stories/never-tracked", "stories/index.json", "stories/index.json")
+	status := Publish(t.Context(), true, false, false, "story: stories/001-gone", "stories/001-gone", "stories/never-tracked", "stories/index.json", "stories/index.json")
 	if status != " :: committed" {
 		t.Fatalf("Publish = %q", status)
 	}
@@ -266,8 +266,69 @@ func TestPublish_CommitsRemovedPaths(t *testing.T) {
 	if got := testGit(t, "status", "--porcelain"); got != " M unrelated.txt\n" {
 		t.Errorf("status = %q", got)
 	}
-	if got := Publish(t.Context(), false, false, "unused"); got != "" {
+	if got := Publish(t.Context(), false, false, false, "unused"); got != "" {
 		t.Errorf("no-op Publish = %q", got)
+	}
+}
+
+// Merging must never check main out: the first publish fast-forwards it, the
+// second finds main moved on and builds a merge commit that dev then carries.
+func TestPublish_MergesToMain(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	testGit(t, "init", "--quiet", "--bare", "--initial-branch=main", "remote.git")
+	testGit(t, "clone", "--quiet", "remote.git", "work")
+	t.Chdir(filepath.Join(root, "work"))
+	for _, identity := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		if out, err := exec.CommandContext(t.Context(), "git", "var", identity).CombinedOutput(); err != nil {
+			t.Skipf("inherited git identity unavailable: %v: %s", err, out)
+		}
+	}
+	testWrite(t, "seed.txt", "x")
+	testGit(t, "add", "--", ".")
+	testGit(t, "commit", "--quiet", "-m", "seed")
+	testGit(t, "push", "--quiet", "origin", "main")
+	testGit(t, "switch", "--quiet", "-c", "dev")
+
+	testWrite(t, "a.txt", "a")
+	if got := Publish(t.Context(), true, true, true, "post a", "a.txt"); got != " :: committed :: merged to main :: pushed" {
+		t.Fatalf("fast-forward Publish = %q", got)
+	}
+	if dev, main := testGit(t, "rev-parse", "dev"), testGit(t, "rev-parse", "origin/main"); dev != main {
+		t.Errorf("origin/main %s, want dev %s", main, dev)
+	}
+
+	testGit(t, "switch", "--quiet", "main")
+	testWrite(t, "m.txt", "m")
+	testGit(t, "add", "--", "m.txt")
+	testGit(t, "commit", "--quiet", "-m", "post on main")
+	testGit(t, "push", "--quiet", "origin", "main")
+	testGit(t, "reset", "--quiet", "--hard", "HEAD~1")
+	testGit(t, "switch", "--quiet", "dev")
+
+	testWrite(t, "b.txt", "b")
+	if got := Publish(t.Context(), true, true, true, "post b", "b.txt"); got != " :: committed :: merged to main :: pushed" {
+		t.Fatalf("merge Publish = %q", got)
+	}
+	if got := testGit(t, "rev-parse", "--abbrev-ref", "HEAD"); got != "dev\n" {
+		t.Errorf("checkout moved to %q", got)
+	}
+	for _, ref := range []string{"main", "origin/main", "origin/dev"} {
+		if want, got := testGit(t, "rev-parse", "dev"), testGit(t, "rev-parse", ref); got != want {
+			t.Errorf("%s = %s, want dev %s", ref, got, want)
+		}
+	}
+	if got := testGit(t, "log", "-1", "--format=%P"); len(strings.Fields(got)) != 2 {
+		t.Errorf("tip parents = %q, want a merge commit", got)
+	}
+	if _, err := os.Stat("m.txt"); err != nil {
+		t.Errorf("dev lacks main's post: %v", err)
+	}
+	if got := testGit(t, "status", "--porcelain"); got != "" {
+		t.Errorf("status = %q", got)
 	}
 }
 

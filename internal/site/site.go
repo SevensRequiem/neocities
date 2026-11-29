@@ -247,7 +247,7 @@ func Fail(w http.ResponseWriter, stage string, err error) {
 // Publish runs the git steps the author ticked. The content is already on
 // disk, so a git failure is reported in the returned status text instead of
 // failing the request.
-func Publish(ctx context.Context, commit, push bool, message string, paths ...string) string {
+func Publish(ctx context.Context, commit, merge, push bool, message string, paths ...string) string {
 	status := ""
 	if commit {
 		paths = slices.Compact(slices.Sorted(slices.Values(paths)))
@@ -273,14 +273,64 @@ func Publish(ctx context.Context, commit, push bool, message string, paths ...st
 		}
 		status = " :: committed"
 	}
+	refs := []string{"HEAD"}
+	if merge {
+		merged, err := mergeMain(ctx)
+		if err != nil {
+			slog.Error("git merge to main", "err", err)
+			return status + " :: merge to main failed, see the terminal"
+		}
+		if merged {
+			status += " :: merged to main"
+			refs = append(refs, "main")
+		}
+	}
 	if !push {
 		return status
 	}
-	if _, err := git(ctx, "push", "-u", "origin", "HEAD"); err != nil {
+	if _, err := git(ctx, append([]string{"push", "--atomic", "-u", "origin"}, refs...)...); err != nil {
 		slog.Error("git push", "err", err)
 		return status + " :: push failed, see the terminal"
 	}
 	return status + " :: pushed"
+}
+
+// mergeMain brings main up to HEAD without checking it out, so the poster's
+// working tree never switches branches under it. A fast-forward moves the ref;
+// when main has moved on, the merge commit is built from trees and HEAD
+// fast-forwards onto it so the branch carries main's commits too. It reports
+// false when HEAD is already main.
+func mergeMain(ctx context.Context) (bool, error) {
+	branch, err := git(ctx, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return false, err
+	}
+	name := string(bytes.TrimSpace(branch))
+	if name == "main" {
+		return false, nil
+	}
+	// Ours to update only as a fast-forward; a diverged local main is refused here.
+	if _, err := git(ctx, "fetch", "origin", "main:main"); err != nil {
+		return false, err
+	}
+	if _, err := git(ctx, "merge-base", "--is-ancestor", "main", "HEAD"); err == nil {
+		_, err = git(ctx, "update-ref", "refs/heads/main", "HEAD")
+		return err == nil, err
+	}
+	tree, err := git(ctx, "merge-tree", "--write-tree", "main", "HEAD")
+	if err != nil {
+		return false, err
+	}
+	commit, err := git(ctx, "commit-tree", string(bytes.TrimSpace(tree)), "-p", "main", "-p", "HEAD", "-m", "Merge branch '"+name+"'")
+	if err != nil {
+		return false, err
+	}
+	sha := string(bytes.TrimSpace(commit))
+	if _, err := git(ctx, "merge", "--ff-only", sha); err != nil {
+		return false, err
+	}
+	_, err = git(ctx, "update-ref", "refs/heads/main", sha)
+	return err == nil, err
 }
 
 func git(ctx context.Context, args ...string) ([]byte, error) {

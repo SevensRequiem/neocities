@@ -477,7 +477,7 @@ func publishDraft(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	paths := append([]string{path, "stories/all.json"}, pages...)
-	status := site.Publish(r.Context(), commit, push, "story: "+filepath.ToSlash(path), paths...)
+	status := site.Publish(r.Context(), commit, false, push, "story: "+filepath.ToSlash(path), paths...)
 	respond(w, http.StatusOK, map[string]any{"done": "published " + filepath.ToSlash(path) + status, "dir": post.Dir, "id": post.ID})
 }
 
@@ -622,6 +622,6 @@ func unpublishStory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	paths := append([]string{path, "stories/all.json"}, pages...)
-	status := site.Publish(r.Context(), commit, push, "story: unpublish "+filepath.ToSlash(path), paths...)
+	status := site.Publish(r.Context(), commit, false, push, "story: unpublish "+filepath.ToSlash(path), paths...)
 	respond(w, http.StatusOK, map[string]any{"done": "unpublished " + filepath.ToSlash(path) + status, "draft": d})
 }
