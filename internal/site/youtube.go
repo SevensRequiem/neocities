@@ -193,6 +193,19 @@ func trimPart(kids []*html.Node) []*html.Node {
 	return kids
 }
 
+// endsLine reports whether next, the node after a link, starts a new line or
+// ends the paragraph, so a URL in the middle of a sentence is never split out.
+func endsLine(next *html.Node) bool {
+	switch {
+	case next == nil, next.Type == html.ElementNode && next.DataAtom == atom.Br:
+		return true
+	case next.Type == html.TextNode:
+		rest := strings.TrimLeft(next.Data, " \t\r")
+		return rest == "" || rest[0] == '\n'
+	}
+	return false
+}
+
 // paragraph splits p around its bare links so each embed sits where its URL was.
 func (e *embedder) paragraph(p *html.Node) []*html.Node {
 	var out, kids, pending []*html.Node
@@ -215,7 +228,7 @@ func (e *embedder) paragraph(p *html.Node) []*html.Node {
 	for c := p.FirstChild; c != nil; {
 		next := c.NextSibling
 		p.RemoveChild(c)
-		if c.Type == html.ElementNode && c.DataAtom == atom.A && bare(c) {
+		if c.Type == html.ElementNode && c.DataAtom == atom.A && bare(c) && endsLine(next) {
 			if v, ok := e.claim(c); ok {
 				split = true
 				flush()

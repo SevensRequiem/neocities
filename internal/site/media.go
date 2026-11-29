@@ -43,6 +43,8 @@ const (
 	maxAnimated = 16 << 20
 	// GitHub warns on files over 50 MiB.
 	maxVideoOut = 45 << 20
+	// ffprobe and identify print a few hundred KiB at most.
+	maxToolOut = 4 << 20
 )
 
 // threads leaves a tenth of the cores to the desktop.
@@ -53,23 +55,53 @@ var threads = max(1, runtime.NumCPU()*9/10)
 func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- name is a fixed tool, args are a list with no shell, and paths are our own temp files
 	cmd.WaitDelay = 5 * time.Second
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	stdout, stderr := &capped{limit: maxToolOut}, &capped{limit: 4096}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
-		slog.Error("media tool failed", "tool", name, "err", err, "output", string(bytes.TrimSpace(stderr.Bytes()[:min(stderr.Len(), 4096)])))
+		slog.Error("media tool failed", "tool", name, "err", err, "output", string(bytes.TrimSpace(stderr.buf.Bytes())))
+		if bytes.Contains(stderr.buf.Bytes(), []byte("list length exceeds limit")) {
+			return nil, Rejected("animation has more than 500 frames")
+		}
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	return stdout.Bytes(), nil
+	if stdout.over {
+		return nil, fmt.Errorf("%s: output over %d bytes", name, maxToolOut)
+	}
+	return stdout.buf.Bytes(), nil
+}
+
+// capped keeps the first limit bytes and discards the rest, so a tool that
+// prints for minutes cannot grow the poster's heap. over reports a discard.
+type capped struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := c.limit - c.buf.Len(); n > room {
+		c.over = true
+		p = p[:room]
+	}
+	c.buf.Write(p)
+	return n, nil
 }
 
 // limits stop a tiny header that declares a huge canvas from filling memory
-// or the disk with magick's pixel cache.
+// or the disk with magick's pixel cache, and one that declares endless frames
+// from filling it with per-frame structs. list-length is the animation frame
+// cap plus one, so the count check still sees an overrun.
 func limits(memory, disk string) []string {
-	return []string{"-limit", "memory", memory, "-limit", "disk", disk, "-limit", "thread", strconv.Itoa(threads), "-limit", "width", "16KP", "-limit", "height", "16KP", "-limit", "area", "128MP"}
+	return []string{"-limit", "memory", memory, "-limit", "disk", disk, "-limit", "thread", strconv.Itoa(threads), "-limit", "width", "16KP", "-limit", "height", "16KP", "-limit", "area", "128MP", "-limit", "list-length", "501", "-limit", "time", "120"}
 }
 
 func magick(ctx context.Context, lim []string, args ...string) ([]byte, error) {
 	return run(ctx, "magick", append(slices.Clone(lim), args...)...)
+}
+
+func identify(ctx context.Context, format, input string) ([]byte, error) {
+	return run(ctx, "magick", slices.Concat([]string{"identify"}, limits("256MiB", "1GiB"), []string{"-ping", "-format", format, input})...)
 }
 
 func ffmpeg(ctx context.Context, args ...string) error {
@@ -165,14 +197,7 @@ func animatedFrames(ctx context.Context, coder, tmp string) (bool, float64, erro
 	if coder != "gif" && coder != "webp" {
 		return false, 0, nil
 	}
-	out, err := magick(ctx, nil, "identify", "-ping", "-format", "%n\n", coder+":"+tmp)
-	if err != nil {
-		return false, 0, err
-	}
-	if n, _, _ := strings.Cut(string(out), "\n"); n == "1" {
-		return false, 0, nil
-	}
-	out, err = magick(ctx, nil, slices.Concat([]string{"identify"}, limits("256MiB", "1GiB"), []string{"-ping", "-format", "%W %H %T\n", coder + ":" + tmp})...)
+	out, err := identify(ctx, "%W %H %T\n", coder+":"+tmp)
 	if err != nil {
 		return false, 0, err
 	}
@@ -181,6 +206,9 @@ func animatedFrames(ctx context.Context, coder, tmp string) (bool, float64, erro
 		return false, 0, fmt.Errorf("magick identify: unexpected output %q", out)
 	}
 	frames := len(fields) / 3
+	if frames == 1 {
+		return false, 0, nil
+	}
 	var w, h, ticks int
 	for i := 0; i < len(fields); i += 3 {
 		fw, err1 := strconv.Atoi(fields[i])
@@ -240,7 +268,7 @@ func thumbnail(ctx context.Context, input, dst string) error {
 }
 
 func dimensions(ctx context.Context, format, file string) (int, int, error) {
-	out, err := magick(ctx, nil, "identify", "-ping", "-format", format, "webp:"+file)
+	out, err := identify(ctx, format, "webp:"+file)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -375,7 +403,7 @@ func ingestVideo(ctx context.Context, tmp, demuxer, dir, base string) (Media, er
 	defer cancel()
 	nt := strconv.Itoa(threads)
 	// -map_metadata -1 drops the location tag phones write.
-	err = ffmpeg(enc, "-threads", nt, "-f", demuxer, "-i", tmp, "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn",
+	err = ffmpeg(enc, "-threads", nt, "-filter_threads", nt, "-max_pixels", "67108864", "-f", demuxer, "-i", tmp, "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn",
 		"-vf", filter, "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "1800k", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-tile-columns", "2", "-g", "240", "-pix_fmt", "yuv420p",
 		"-c:a", "libopus", "-b:a", "96k", "-ac", "2", "-threads", nt, "-fs", strconv.Itoa(maxVideoOut), "-f", "webm", out)
 	if err != nil {

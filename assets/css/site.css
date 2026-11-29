@@ -2320,7 +2320,7 @@ button.panel-link {
   outline-offset: -4px;
 }
 
-.yt-thumb {
+.yt .yt-thumb {
   display: block;
   width: 100%;
   height: 100%;

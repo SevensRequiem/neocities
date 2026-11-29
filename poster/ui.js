@@ -23,6 +23,7 @@
 
     function renderTags() {
       form.elements.tags.value = picked.join(',');
+      drawPreview();
       form.querySelector('.tag-picked').replaceChildren.apply(
         form.querySelector('.tag-picked'),
         picked.map(function (tag) {
@@ -137,8 +138,12 @@
       if (form === forms[0]) {
         body = make('div', 'post-body');
         body.id = 'pv-body';
-        if (files.length) root.replaceChildren(mediaNode(blobs[0], 'image'), body);
-        else root.replaceChildren(body);
+        var heading = make('div', 'post-heading');
+        heading.id = 'pv-head';
+        var quote = make('blockquote', 'post-quote');
+        quote.id = 'pv-quote';
+        if (files.length) root.replaceChildren(mediaNode(blobs[0], 'image'), heading, quote, body);
+        else root.replaceChildren(heading, quote, body);
       } else {
         var strip = make('aside', 'memo-strip memo-hue-0' + (files.length ? ' gallery-strip' : ''));
         var head = make('header', 'memo-head');
@@ -177,6 +182,26 @@
   }
 
   function fill(doc) {
+    var form = activeForm();
+    var head = doc.getElementById('pv-head');
+    if (head) {
+      var title = doc.createElement('h1');
+      title.className = 'post-title';
+      title.textContent = form.elements.title.value.trim() || 'untitled';
+      head.replaceChildren(title);
+      var tags = form.elements.tags.value.split(',').filter(Boolean).map(function (tag) {
+        return '#' + tag.toLowerCase().replace(/\s+/g, '-');
+      }).join(' ');
+      if (tags) {
+        var chips = doc.createElement('span');
+        chips.className = 'entry-tag post-tags';
+        chips.textContent = tags;
+        head.append(chips);
+      }
+      var quote = doc.getElementById('pv-quote');
+      quote.textContent = form.elements.quote.value.trim();
+      quote.hidden = !quote.textContent;
+    }
     var body = doc.getElementById('pv-body');
     body.innerHTML = previewHtml;
     body.hidden = !previewHtml;

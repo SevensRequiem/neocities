@@ -48,6 +48,10 @@ func TestRender_EmbedsYouTubeInPlace(t *testing.T) {
 			"link in a list stays and embed follows the list", "- item https://youtu.be/dddddddddd1\n- two",
 			"<ul>\n<li>item <a href=\"https://youtu.be/dddddddddd1\" rel=\"noreferrer noopener\" target=\"_blank\">https://youtu.be/dddddddddd1</a></li>\n<li>two</li>\n</ul>" + ytVideo("dddddddddd1", "", ""), []Video{{ID: "dddddddddd1"}},
 		},
+		{
+			"bare url mid-sentence is not split", "check https://youtu.be/eeeeeeeeee1 out, it's good",
+			"<p>check <a href=\"https://youtu.be/eeeeeeeeee1\" rel=\"noreferrer noopener\" target=\"_blank\">https://youtu.be/eeeeeeeeee1</a> out, it&#39;s good</p>" + ytVideo("eeeeeeeeee1", "", ""), []Video{{ID: "eeeeeeeeee1"}},
+		},
 		{"no videos", "plain https://example.com/", "<p>plain <a href=\"https://example.com/\" rel=\"noreferrer noopener\" target=\"_blank\">https://example.com/</a></p>\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

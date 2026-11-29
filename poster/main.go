@@ -131,13 +131,7 @@ func main() {
 		if err != nil {
 			return nil, err
 		}
-		next := map[string]int{}
-		for key, path := range map[string]string{"NextPost": "blog/all.json", "NextMemo": "memos/index.json", "NextGallery": "gallery/index.json"} {
-			if _, _, next[key], err = site.ReadIndex(path); err != nil {
-				return nil, err
-			}
-		}
-		return map[string]any{"Token": token, "Tags": string(tagJSON), "NextPost": next["NextPost"], "NextMemo": next["NextMemo"], "NextGallery": next["NextGallery"]}, nil
+		return map[string]any{"Token": token, "Tags": string(tagJSON)}, nil
 	}))
 	mux.HandleFunc("POST /preview", auth(site.Preview))
 	mux.HandleFunc("POST /blog", auth(site.Locked(postBlog)))

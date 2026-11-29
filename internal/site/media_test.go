@@ -191,6 +191,28 @@ func TestIngest_RejectsTooManyAnimationFrames(t *testing.T) {
 	}
 }
 
+func TestRun_BoundsOutput(t *testing.T) {
+	if _, err := exec.LookPath("head"); err != nil {
+		t.Skip("head is not installed")
+	}
+	if _, err := run(t.Context(), "head", "-c", "5000000", "/dev/zero"); err == nil {
+		t.Error("run kept 5 MB of stdout, want it refused")
+	}
+	if out, err := run(t.Context(), "head", "-c", "1000", "/dev/zero"); err != nil || len(out) != 1000 {
+		t.Errorf("run = %d bytes, %v; want 1000 bytes", len(out), err)
+	}
+}
+
+func TestIngest_ManyFramesFailFast(t *testing.T) {
+	needTools(t)
+	src := ffgen(t, "huge.gif", "-f", "lavfi", "-i", "color=c=red:s=2x2:r=25", "-t", "400")
+	_, _, err := ingest(t, src)
+	var rej Rejected
+	if !errors.As(err, &rej) {
+		t.Errorf("err = %v, want a rejection", err)
+	}
+}
+
 func TestConvert_Animated(t *testing.T) {
 	needTools(t)
 	gif := ffgen(t, "x.gif", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10", "-t", "1")
