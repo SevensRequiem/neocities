@@ -12,14 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -84,15 +82,18 @@ type ArchivedStory struct {
 }
 
 // GalleryEntry is one element of gallery/index.json, the canonical copy of
-// every frame.
+// every gallery post. Caption, HTML and Videos are derived from Body by
+// BuildSite.
 type GalleryEntry struct {
 	ID      int      `json:"id"`
 	Dir     string   `json:"dir"`
-	Caption string   `json:"caption"`
 	Date    string   `json:"date"`
 	Tags    []string `json:"tags"`
-	Image   string   `json:"image"`
-	Thumb   string   `json:"thumb"`
+	Body    string   `json:"body"`
+	Caption string   `json:"caption"`
+	HTML    string   `json:"html"`
+	Videos  []Video  `json:"videos,omitempty"`
+	Media   []Media  `json:"media"`
 }
 
 // StoryEntry is one element of stories/index.json.
@@ -115,39 +116,14 @@ type Memo struct {
 	Body   string  `json:"body"`
 	HTML   string  `json:"html"`
 	Videos []Video `json:"videos,omitempty"`
-	// Images live in MemoDir(ID); only names are stored so a hand edit cannot
-	// point the homepage outside it.
-	Images []Frame `json:"images,omitempty"`
 }
 
-// Frame is one uploaded picture: the full image and its square-friendly thumb.
-type Frame struct {
-	Image string `json:"image"`
-	Thumb string `json:"thumb"`
-}
-
-// MemoDir is where a memo's images live.
-func MemoDir(id int) string {
-	return fmt.Sprintf("memos/%03d", id)
-}
-
-// ConvertFrame writes f's full image and thumb into dir from one upload.
-func ConvertFrame(ctx context.Context, upload io.Reader, dir string, f Frame) error {
-	if err := Convert(ctx, upload, filepath.Join(dir, f.Image), "2000x2000>"); err != nil {
-		return err
-	}
-	full, err := os.Open(filepath.Join(dir, f.Image))
-	if err != nil {
-		return err
-	}
-	defer full.Close()
-	return Convert(ctx, full, filepath.Join(dir, f.Thumb), "800x800>")
-}
-
-// Video is a YouTube video a memo links to. ID is checked against the 11
-// character id alphabet because site.js puts it into thumbnail and embed URLs.
+// Video is a YouTube video or playlist a body links to. Exactly one of ID and
+// List is set, each checked against its alphabet because the frontend puts
+// them into thumbnail and embed URLs.
 type Video struct {
-	ID    string `json:"id"`
+	ID    string `json:"id,omitempty"`
+	List  string `json:"list,omitempty"`
 	Start int    `json:"start,omitempty"`
 }
 
@@ -156,64 +132,6 @@ type Video struct {
 // edited index must never get that far.
 func ValidDir(dir string) bool {
 	return dirRe.MatchString(dir)
-}
-
-// Convert re-encodes a raster image as webp, dropping EXIF (camera,
-// timestamp, GPS) and shrinking it to fit the given geometry.
-func Convert(ctx context.Context, src io.Reader, dst, geometry string) error {
-	// ImageMagick picks its decoder from content, which would expose the SVG,
-	// MVG, PostScript and URL coders to any upload; the sniffed coder is passed
-	// explicitly instead.
-	head := make([]byte, 12)
-	n, err := io.ReadFull(src, head)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return err
-	}
-	head = head[:n]
-	brand := ""
-	if n == 12 && string(head[4:8]) == "ftyp" {
-		brand = string(head[8:12])
-	}
-	var coder string
-	switch {
-	case bytes.HasPrefix(head, []byte("\xff\xd8\xff")):
-		coder = "jpeg"
-	case bytes.HasPrefix(head, []byte("\x89PNG\r\n\x1a\n")):
-		coder = "png"
-	case bytes.HasPrefix(head, []byte("GIF8")):
-		coder = "gif"
-	case n == 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
-		coder = "webp"
-	case bytes.HasPrefix(head, []byte("BM")):
-		coder = "bmp"
-	case bytes.HasPrefix(head, []byte("II*\x00")), bytes.HasPrefix(head, []byte("MM\x00*")):
-		coder = "tiff"
-	case brand == "avif" || brand == "avis":
-		coder = "avif"
-	case slices.Contains([]string{"heic", "heix", "heim", "heis", "hevc", "mif1", "msf1"}, brand):
-		coder = "heic"
-	default:
-		return errors.New("unsupported image type: use jpeg, png, gif, webp, bmp, tiff, avif or heic")
-	}
-	tmp, err := os.CreateTemp("", "poster-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = io.Copy(tmp, io.MultiReader(bytes.NewReader(head), src))
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	// A tiny header can declare a huge canvas; the limits stop magick from
-	// filling memory or the shared /tmp quota with its pixel cache.
-	out, err := exec.CommandContext(ctx, "magick", "-limit", "memory", "256MiB", "-limit", "disk", "1GiB", "-limit", "width", "16KP", "-limit", "height", "16KP", "-limit", "area", "128MP", coder+":"+tmp.Name(), "-auto-orient", "-strip", "-resize", geometry, "-quality", "82", "webp:"+dst).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("magick: %w: %s", err, bytes.TrimSpace(out))
-	}
-	return nil
 }
 
 // ReadIndex returns a data file's bytes, for rollback, its entries and the
@@ -379,15 +297,16 @@ func git(ctx context.Context, args ...string) ([]byte, error) {
 // Auth wraps every API route. A page on any origin can send requests to a
 // loopback port, so each one needs the per-run token in a custom header and
 // the Host must be ours (DNS rebinding).
-func Auth(host, token string) func(http.HandlerFunc) http.HandlerFunc {
+// limit caps the request body and timeout the whole request.
+func Auth(host, token string, limit int64, timeout time.Duration) func(http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != host || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Poster-Token")), []byte(token)) != 1 {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
 			next(w, r.WithContext(ctx))
 		}
@@ -403,16 +322,29 @@ var writes sync.Mutex
 // the other app's writes.
 func Locked(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		writes.Lock()
-		defer writes.Unlock()
-		lock, err := LockSite()
+		release, err := Lock()
 		if err != nil {
 			Fail(w, "lock site", err)
 			return
 		}
-		defer lock.Close()
+		defer release()
 		next(w, r)
 	}
+}
+
+// Lock takes the in-process mutex and then the cross-process lock, for a
+// handler that must do slow work before it writes. release must be called once.
+func Lock() (release func(), err error) {
+	writes.Lock()
+	lock, err := LockSite()
+	if err != nil {
+		writes.Unlock()
+		return nil, err
+	}
+	return func() {
+		lock.Close()
+		writes.Unlock()
+	}, nil
 }
 
 // Apply runs change and then BuildSite. If either fails it runs undo and
@@ -444,7 +376,7 @@ func UI(page *template.Template, host string, data func() (any, error)) http.Han
 			Fail(w, "render ui", err)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: https://i.ytimg.com; media-src 'self' blob:; frame-src 'self' https://www.youtube-nocookie.com; frame-ancestors 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Cache-Control", "no-store")
 		if err := page.Execute(w, v); err != nil {
@@ -461,14 +393,15 @@ func Preview(w http.ResponseWriter, r *http.Request) {
 		Reply(w, http.StatusBadRequest, "error", "expected {\"body\": ...} as JSON")
 		return
 	}
-	body, err := render(in.Body)
+	body, videos, err := render(in.Body)
 	if err != nil {
 		Fail(w, "render preview", err)
 		return
 	}
+	videos = append([]Video{}, videos...)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"html": string(body), "words": len(strings.Fields(plain(body)))})
+	_ = json.NewEncoder(w).Encode(map[string]any{"html": string(body), "words": len(strings.Fields(plain(body))), "videos": videos})
 }
 
 // LockSite takes the cross-process site lock that orders the poster, the
