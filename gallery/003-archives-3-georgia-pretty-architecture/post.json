@@ -1,8 +1,14 @@
 {
   "id": 3,
-  "caption": "archives #3 — Georgia, pretty architecture",
   "date": "2021-07-24T20:04:09Z",
   "tags": [],
-  "image": "image.webp",
-  "thumb": "thumb.webp"
+  "body": "archives #3 — Georgia, pretty architecture",
+  "caption": "archives #3 — Georgia, pretty architecture",
+  "media": [
+    {
+      "kind": "image",
+      "src": "image.webp",
+      "thumb": "thumb.webp"
+    }
+  ]
 }

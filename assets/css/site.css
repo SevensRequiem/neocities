@@ -1580,14 +1580,6 @@ button.panel-link {
   scroll-margin-top: 24px;
 }
 
-.viewer-tags .viewer-memo {
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  color: var(--text-bright);
-  text-decoration-color: var(--accent-pink);
-  text-underline-offset: 3px;
-}
-
 .weblog-tools {
   display: flex;
   flex-wrap: wrap;

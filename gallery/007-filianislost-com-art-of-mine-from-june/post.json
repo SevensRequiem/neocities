@@ -1,8 +1,14 @@
 {
   "id": 7,
-  "caption": "filianislost.com art of mine from june !",
   "date": "2026-10-17T14:25:18Z",
   "tags": [],
-  "image": "image.webp",
-  "thumb": "thumb.webp"
+  "body": "filianislost.com art of mine from june !",
+  "caption": "filianislost.com art of mine from june !",
+  "media": [
+    {
+      "kind": "image",
+      "src": "image.webp",
+      "thumb": "thumb.webp"
+    }
+  ]
 }

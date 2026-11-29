@@ -1,8 +1,14 @@
 {
   "id": 1,
-  "caption": "archives #1 — chill day",
   "date": "2018-10-26T20:03:12Z",
   "tags": [],
-  "image": "image.webp",
-  "thumb": "thumb.webp"
+  "body": "archives #1 — chill day",
+  "caption": "archives #1 — chill day",
+  "media": [
+    {
+      "kind": "image",
+      "src": "image.webp",
+      "thumb": "thumb.webp"
+    }
+  ]
 }

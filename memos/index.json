@@ -3,7 +3,7 @@
     "id": 38,
     "date": "2026-11-29T17:26:23Z",
     "body": "It's a new season.\n\nhttps://www.youtube.com/watch?v=u1t22blUCnU",
-    "html": "<p>It&#39;s a new season.</p>\n<p><a href=\"https://www.youtube.com/watch?v=u1t22blUCnU\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=u1t22blUCnU</a></p>\n",
+    "html": "<p>It&#39;s a new season.</p>\n<div class=\"yt\" data-yt-id=\"u1t22blUCnU\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=u1t22blUCnU\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/u1t22blUCnU/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "u1t22blUCnU"
@@ -14,7 +14,7 @@
     "id": 37,
     "date": "2026-11-23T14:17:57Z",
     "body": "https://www.youtube.com/watch?v=ICJgqEsruos",
-    "html": "<p><a href=\"https://www.youtube.com/watch?v=ICJgqEsruos\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=ICJgqEsruos</a></p>\n",
+    "html": "<div class=\"yt\" data-yt-id=\"ICJgqEsruos\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=ICJgqEsruos\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/ICJgqEsruos/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "ICJgqEsruos"
@@ -79,7 +79,7 @@
     "id": 27,
     "date": "2026-11-10T07:47:46Z",
     "body": "https://www.youtube.com/watch?v=MWlHfVdsM5o",
-    "html": "<p><a href=\"https://www.youtube.com/watch?v=MWlHfVdsM5o\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=MWlHfVdsM5o</a></p>\n",
+    "html": "<div class=\"yt\" data-yt-id=\"MWlHfVdsM5o\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=MWlHfVdsM5o\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/MWlHfVdsM5o/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "MWlHfVdsM5o"
@@ -96,7 +96,7 @@
     "id": 25,
     "date": "2026-11-08T04:42:34Z",
     "body": "https://www.youtube.com/watch?v=oxpsWeEHh3U",
-    "html": "<p><a href=\"https://www.youtube.com/watch?v=oxpsWeEHh3U\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=oxpsWeEHh3U</a></p>\n",
+    "html": "<div class=\"yt\" data-yt-id=\"oxpsWeEHh3U\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=oxpsWeEHh3U\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/oxpsWeEHh3U/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "oxpsWeEHh3U"
@@ -107,7 +107,7 @@
     "id": 24,
     "date": "2026-11-07T08:58:13Z",
     "body": "https://www.youtube.com/watch?v=_V17JN76uxc",
-    "html": "<p><a href=\"https://www.youtube.com/watch?v=_V17JN76uxc\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=_V17JN76uxc</a></p>\n",
+    "html": "<div class=\"yt\" data-yt-id=\"_V17JN76uxc\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=_V17JN76uxc\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/_V17JN76uxc/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "_V17JN76uxc"
@@ -130,7 +130,7 @@
     "id": 21,
     "date": "2026-11-04T01:18:24Z",
     "body": "https://www.youtube.com/watch?v=irRxmKxWd3g",
-    "html": "<p><a href=\"https://www.youtube.com/watch?v=irRxmKxWd3g\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=irRxmKxWd3g</a></p>\n",
+    "html": "<div class=\"yt\" data-yt-id=\"irRxmKxWd3g\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=irRxmKxWd3g\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/irRxmKxWd3g/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "irRxmKxWd3g"
@@ -171,7 +171,7 @@
     "id": 15,
     "date": "2026-11-02T21:53:07Z",
     "body": "https://www.youtube.com/watch?v=Xn0cB-Sl-eo",
-    "html": "<p><a href=\"https://www.youtube.com/watch?v=Xn0cB-Sl-eo\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=Xn0cB-Sl-eo</a></p>\n",
+    "html": "<div class=\"yt\" data-yt-id=\"Xn0cB-Sl-eo\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=Xn0cB-Sl-eo\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/Xn0cB-Sl-eo/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "Xn0cB-Sl-eo"
@@ -230,7 +230,7 @@
     "id": 6,
     "date": "2026-10-24T23:40:28Z",
     "body": "new dev video for my game! check it out\n\nhttps://www.youtube.com/watch?v=hB6yelC7cB4",
-    "html": "<p>new dev video for my game! check it out</p>\n<p><a href=\"https://www.youtube.com/watch?v=hB6yelC7cB4\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=hB6yelC7cB4</a></p>\n",
+    "html": "<p>new dev video for my game! check it out</p>\n<div class=\"yt\" data-yt-id=\"hB6yelC7cB4\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=hB6yelC7cB4\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/hB6yelC7cB4/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "hB6yelC7cB4"
@@ -253,7 +253,7 @@
     "id": 3,
     "date": "2026-10-23T10:54:31Z",
     "body": "https://www.youtube.com/watch?v=fipplWIr1SY",
-    "html": "<p><a href=\"https://www.youtube.com/watch?v=fipplWIr1SY\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=fipplWIr1SY</a></p>\n",
+    "html": "<div class=\"yt\" data-yt-id=\"fipplWIr1SY\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=fipplWIr1SY\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/fipplWIr1SY/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "fipplWIr1SY"
@@ -264,7 +264,7 @@
     "id": 2,
     "date": "2026-10-22T22:43:41Z",
     "body": "made something i thought was cool, check it out:\n\nhttps://www.youtube.com/watch?v=IccBvQ2p9Mc",
-    "html": "<p>made something i thought was cool, check it out:</p>\n<p><a href=\"https://www.youtube.com/watch?v=IccBvQ2p9Mc\" rel=\"noreferrer noopener\" target=\"_blank\">https://www.youtube.com/watch?v=IccBvQ2p9Mc</a></p>\n",
+    "html": "<p>made something i thought was cool, check it out:</p>\n<div class=\"yt\" data-yt-id=\"IccBvQ2p9Mc\"><a class=\"yt-play\" href=\"https://www.youtube.com/watch?v=IccBvQ2p9Mc\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"yt-thumb\" src=\"https://i.ytimg.com/vi/IccBvQ2p9Mc/hqdefault.jpg\" alt=\"youtube video\" loading=\"lazy\"/></a></div>\n",
     "videos": [
       {
         "id": "IccBvQ2p9Mc"

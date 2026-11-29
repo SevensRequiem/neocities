@@ -1,8 +1,14 @@
 {
   "id": 2,
-  "caption": "archives #2 — comfy day on top of a hill",
   "date": "2018-12-29T20:03:36Z",
   "tags": [],
-  "image": "image.webp",
-  "thumb": "thumb.webp"
+  "body": "archives #2 — comfy day on top of a hill",
+  "caption": "archives #2 — comfy day on top of a hill",
+  "media": [
+    {
+      "kind": "image",
+      "src": "image.webp",
+      "thumb": "thumb.webp"
+    }
+  ]
 }

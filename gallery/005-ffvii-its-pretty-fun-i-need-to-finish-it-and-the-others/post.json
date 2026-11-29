@@ -1,8 +1,14 @@
 {
   "id": 5,
-  "caption": "FFVII — Its pretty fun, I need to finish it and the others...",
   "date": "2025-06-16T20:07:50Z",
   "tags": [],
-  "image": "image.webp",
-  "thumb": "thumb.webp"
+  "body": "FFVII — Its pretty fun, I need to finish it and the others...",
+  "caption": "FFVII — Its pretty fun, I need to finish it and the others...",
+  "media": [
+    {
+      "kind": "image",
+      "src": "image.webp",
+      "thumb": "thumb.webp"
+    }
+  ]
 }
