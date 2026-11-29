@@ -3,7 +3,7 @@ package site
 import (
 	"bytes"
 	"cmp"
-	"embed"
+	goembed "embed"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -11,13 +11,13 @@ import (
 	"html"
 	"html/template"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
@@ -25,13 +25,13 @@ import (
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
 	gmhtml "github.com/yuin/goldmark/renderer/html"
-	"github.com/yuin/goldmark/text"
+	gmtext "github.com/yuin/goldmark/text"
 )
 
 const siteURL = "https://requiem.moe/"
 
 //go:embed page.html archive.html story.html stories.html
-var pageFiles embed.FS
+var pageFiles goembed.FS
 
 var (
 	pageTmpl = template.Must(template.ParseFS(pageFiles, "*.html"))
@@ -55,26 +55,43 @@ var (
 	// Old bodies carry raw <br> and <a>, so raw HTML is rendered and then
 	// sanitized. The editors preview through Preview so they show this exact
 	// output.
-	sanitizer = func() *bluemonday.Policy {
-		p := bluemonday.UGCPolicy().
-			RequireNoFollowOnLinks(false).
-			RequireNoReferrerOnFullyQualifiedLinks(true).
-			AddTargetBlankToFullyQualifiedLinks(true)
-		p.AllowElements("kbd")
-		p.AllowAttrs("type").Matching(regexp.MustCompile(`^checkbox$`)).OnElements("input")
-		p.AllowAttrs("checked", "disabled").OnElements("input")
-		p.AllowAttrs("align").Matching(regexp.MustCompile(`^(left|right|center)$`)).OnElements("th", "td")
-		p.AllowAttrs("class").Matching(regexp.MustCompile(`^language-[A-Za-z0-9_+-]+$`)).OnElements("code")
-		p.AllowAttrs("class").Matching(regexp.MustCompile(`^(footnotes|footnote-ref|footnote-backref)$`)).OnElements("a", "div")
-		p.AllowAttrs("role").Matching(regexp.MustCompile(`^doc-(noteref|endnotes|backlink)$`)).OnElements("a", "div")
-		return p
-	}()
-	textOnly = bluemonday.StrictPolicy()
-	blockTag = regexp.MustCompile(`(?i)</?(?:p|br|hr|h[1-6]|li|ul|ol|dl|dt|dd|blockquote|pre|table|thead|tbody|tr|td|th|div|figure|figcaption|details|summary|img|video|iframe)\b[^>]*>`)
-	// Matched against sanitizer output, which always double-quotes attributes.
-	hrefPattern    = regexp.MustCompile(`<a href="([^"]+)"`)
-	youtubeIDShape = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+	sanitizer = newPolicy(false)
+	// The second pass keeps the embed markup embed() writes and nothing else
+	// of the same shape, so a hand-written <div class="yt"> never gets that far.
+	embedSanitizer = newPolicy(true)
+	textOnly       = bluemonday.StrictPolicy()
+	blockTag       = regexp.MustCompile(`(?i)</?(?:p|br|hr|h[1-6]|li|ul|ol|dl|dt|dd|blockquote|pre|table|thead|tbody|tr|td|th|div|figure|figcaption|details|summary|img|video|iframe)\b[^>]*>`)
+	// The frontend joins these onto the post's directory.
+	mediaName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*\.(webp|webm)$`)
 )
+
+func newPolicy(yt bool) *bluemonday.Policy {
+	p := bluemonday.UGCPolicy().
+		RequireNoFollowOnLinks(false).
+		RequireNoReferrerOnFullyQualifiedLinks(true).
+		AddTargetBlankToFullyQualifiedLinks(true)
+	p.AllowElements("kbd")
+	p.AllowAttrs("type").Matching(regexp.MustCompile(`^checkbox$`)).OnElements("input")
+	p.AllowAttrs("checked", "disabled").OnElements("input")
+	p.AllowAttrs("align").Matching(regexp.MustCompile(`^(left|right|center)$`)).OnElements("th", "td")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^language-[A-Za-z0-9_+-]+$`)).OnElements("code")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^(footnotes|footnote-ref|footnote-backref)$`)).OnElements("a", "div")
+	p.AllowAttrs("role").Matching(regexp.MustCompile(`^doc-(noteref|endnotes|backlink)$`)).OnElements("a", "div")
+	if !yt {
+		return p
+	}
+	// bluemonday ORs these with the existing rules per element and attribute.
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^yt( yt-list)?$`)).OnElements("div")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^yt-play$`)).OnElements("a")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^yt-thumb$`)).OnElements("img")
+	p.AllowAttrs("data-yt-id").Matching(youtubeIDShape).OnElements("div")
+	p.AllowAttrs("data-yt-start").Matching(regexp.MustCompile(`^[1-9][0-9]{0,5}$`)).OnElements("div")
+	p.AllowAttrs("data-yt-time").Matching(regexp.MustCompile(`^[0-9]{1,2}(:[0-9]{2}){1,2}$`)).OnElements("div")
+	p.AllowAttrs("data-yt-list").Matching(youtubeListShape).OnElements("div")
+	p.AllowAttrs("aria-label").Matching(regexp.MustCompile(`^youtube playlist$`)).OnElements("a")
+	p.AllowAttrs("loading").Matching(regexp.MustCompile(`^lazy$`)).OnElements("img")
+	return p
+}
 
 type pageData struct {
 	Post        ArchivedPost
@@ -153,65 +170,45 @@ type sitemapURL struct {
 	LastMod string `xml:"lastmod,omitempty"`
 }
 
-func render(body string) ([]byte, error) {
+func render(body string) ([]byte, []Video, error) {
 	return renderAs(body, "")
 }
 
-// renderAs renders with footnote ids prefixed by fnPrefix.
-func renderAs(body, fnPrefix string) ([]byte, error) {
+// renderAs is markdown to the final HTML: sanitized, YouTube links embedded in
+// place, sanitized again, with footnote ids prefixed by fnPrefix. Everything
+// derived from a body (excerpts, word counts, captions) reads this output. The
+// videos are the embedded ones.
+func renderAs(body, fnPrefix string) ([]byte, []Video, error) {
 	src := []byte(body)
-	doc := markdown.Parser().Parse(text.NewReader(src))
+	doc := markdown.Parser().Parse(gmtext.NewReader(src))
 	doc.OwnerDocument().AddMeta("fn", fnPrefix)
 	var md bytes.Buffer
 	if err := markdown.Renderer().Render(&md, src, doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return sanitizer.SanitizeBytes(md.Bytes()), nil
+	out, videos := embed(sanitizer.SanitizeBytes(md.Bytes()))
+	return embedSanitizer.SanitizeBytes(out), videos, nil
 }
 
-// videosIn lists the YouTube videos rendered links point at: watch, youtu.be,
-// shorts, live and embed URLs, once per id.
-func videosIn(rendered []byte) []Video {
-	var videos []Video
-	for _, href := range hrefPattern.FindAllSubmatch(rendered, -1) {
-		u, err := url.Parse(html.UnescapeString(string(href[1])))
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
-			continue
-		}
-		var id string
-		segs := strings.Split(strings.Trim(u.Path, "/"), "/")
-		switch strings.TrimPrefix(u.Hostname(), "www.") {
-		case "youtu.be":
-			id = segs[0]
-		case "youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com":
-			switch {
-			case segs[0] == "watch":
-				id = u.Query().Get("v")
-			case len(segs) == 2 && (segs[0] == "shorts" || segs[0] == "live" || segs[0] == "embed"):
-				id = segs[1]
-			}
-		}
-		if !youtubeIDShape.MatchString(id) || slices.ContainsFunc(videos, func(seen Video) bool { return seen.ID == id }) {
-			continue
-		}
-		v := Video{ID: id}
-		// t=90, t=90s and t=1m30s all appear in shared links.
-		t := cmp.Or(u.Query().Get("t"), u.Query().Get("start"))
-		if t != "" && strings.Trim(t, "0123456789") == "" {
-			t += "s"
-		}
-		if d, err := time.ParseDuration(t); err == nil && d > 0 {
-			v.Start = int(d.Seconds())
-		}
-		videos = append(videos, v)
+func validMedia(m Media) error {
+	if !slices.Contains([]string{"image", "animated", "video"}, m.Kind) {
+		return fmt.Errorf("invalid kind %q", m.Kind)
 	}
-	return videos
+	srcExt, posterOK := ".webp", m.Poster == ""
+	if m.Kind == "video" {
+		srcExt, posterOK = ".webm", mediaName.MatchString(m.Poster) && strings.HasSuffix(m.Poster, ".webp")
+	}
+	if !mediaName.MatchString(m.Src) || !strings.HasSuffix(m.Src, srcExt) ||
+		!mediaName.MatchString(m.Thumb) || !strings.HasSuffix(m.Thumb, ".webp") || !posterOK {
+		return fmt.Errorf("invalid file names %q %q %q", m.Src, m.Thumb, m.Poster)
+	}
+	return nil
 }
 
 // Plain is a markdown body as the text a reader sees, for gallery captions.
 func Plain(body string) string {
 	// goldmark cannot fail writing to a buffer.
-	rendered, _ := render(body)
+	rendered, _, _ := render(body)
 	return strings.Join(strings.Fields(plain(rendered)), " ")
 }
 
@@ -223,9 +220,7 @@ func plain(rendered []byte) string {
 }
 
 func Words(body string) int {
-	// goldmark cannot fail writing to a buffer.
-	rendered, _ := render(body)
-	return len(strings.Fields(plain(rendered)))
+	return len(strings.Fields(Plain(body)))
 }
 
 func hashTags(tags []string) string {
@@ -310,7 +305,7 @@ func BuildSite() ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p.Dir, err)
 		}
-		body, err := render(p.Body)
+		body, _, err := render(p.Body)
 		if err != nil {
 			return nil, fmt.Errorf("%s: render markdown: %w", p.Dir, err)
 		}
@@ -408,7 +403,7 @@ func BuildSite() ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: updated: %w", s.Dir, err)
 		}
-		body, err := render(s.Body)
+		body, _, err := render(s.Body)
 		if err != nil {
 			return nil, fmt.Errorf("%s: render markdown: %w", s.Dir, err)
 		}
@@ -488,55 +483,55 @@ func BuildSite() ([]string, error) {
 		fmt.Fprintf(&llms, "- [%s](%s): %s (%d words)\n", s.Title, url, d.Description, words)
 	}
 
-	memoIDs := map[int]bool{}
-	for _, m := range memos {
-		memoIDs[m.ID] = true
-	}
-	// A memo's pictures are the gallery frames that name it. The index is
-	// newest first, so walking it backwards keeps them in upload order.
-	attached := map[int][]Frame{}
-	for _, f := range slices.Backward(frames) {
-		if !ValidDir(f.Dir) {
-			return nil, fmt.Errorf("gallery/index.json: invalid frame directory %q", f.Dir)
-		}
-		// site.js joins these onto the frame's directory.
-		for _, name := range []string{f.Image, f.Thumb} {
-			if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
-				return nil, fmt.Errorf("gallery/index.json: frame %d: invalid file name %q", f.ID, name)
-			}
-		}
-		if f.Memo != 0 {
-			if !memoIDs[f.Memo] {
-				return nil, fmt.Errorf("gallery/index.json: frame %d names memo %d, which does not exist", f.ID, f.Memo)
-			}
-			dir := "gallery/" + f.Dir + "/"
-			attached[f.Memo] = append(attached[f.Memo], Frame{ID: f.ID, Image: dir + f.Image, Thumb: dir + f.Thumb})
-		}
-		if err := addJSON(filepath.Join("gallery", f.Dir, "post.json"), struct {
-			ID      int      `json:"id"`
-			Caption string   `json:"caption"`
-			Date    string   `json:"date"`
-			Tags    []string `json:"tags"`
-			Image   string   `json:"image"`
-			Thumb   string   `json:"thumb"`
-			Memo    int      `json:"memo,omitempty"`
-		}{f.ID, f.Caption, f.Date, f.Tags, f.Image, f.Thumb, f.Memo}); err != nil {
-			return nil, err
-		}
-	}
 	for n, m := range memos {
 		if _, err := time.Parse(time.RFC3339, m.Date); err != nil {
 			return nil, fmt.Errorf("memos/index.json: memo %d: %w", m.ID, err)
 		}
-		body, err := renderAs(m.Body, fmt.Sprintf("m%d-", m.ID))
+		body, videos, err := renderAs(m.Body, fmt.Sprintf("m%d-", m.ID))
 		if err != nil {
 			return nil, fmt.Errorf("memos/index.json: memo %d: render markdown: %w", m.ID, err)
 		}
-		memos[n].HTML = string(body)
-		memos[n].Images = attached[m.ID]
-		memos[n].Videos = videosIn(body)
+		memos[n].HTML, memos[n].Videos = string(body), videos
 	}
-	for path, v := range map[string]any{"memos/index.json": memos, "blog/index.json": entries, "stories/index.json": storyEntries} {
+	for n, f := range frames {
+		fail := func(err error) ([]string, error) {
+			return nil, fmt.Errorf("gallery/index.json: post %d: %w", f.ID, err)
+		}
+		if !ValidDir(f.Dir) {
+			return fail(fmt.Errorf("invalid directory %q", f.Dir))
+		}
+		if len(f.Media) < 1 || len(f.Media) > 8 {
+			return fail(fmt.Errorf("%d media items, want 1 to 8", len(f.Media)))
+		}
+		for _, m := range f.Media {
+			if err := validMedia(m); err != nil {
+				return fail(err)
+			}
+		}
+		if _, err := time.Parse(time.RFC3339, f.Date); err != nil {
+			return fail(err)
+		}
+		if utf8.RuneCountInString(f.Body) > 1000 {
+			return fail(errors.New("body is over 1000 characters"))
+		}
+		body, videos, err := renderAs(f.Body, fmt.Sprintf("g%d-", f.ID))
+		if err != nil {
+			return fail(fmt.Errorf("render markdown: %w", err))
+		}
+		frames[n].HTML, frames[n].Videos = string(body), videos
+		frames[n].Caption = strings.Join(strings.Fields(plain(body)), " ")
+		if err := addJSON(filepath.Join("gallery", f.Dir, "post.json"), struct {
+			ID      int      `json:"id"`
+			Date    string   `json:"date"`
+			Tags    []string `json:"tags"`
+			Body    string   `json:"body"`
+			Caption string   `json:"caption"`
+			Media   []Media  `json:"media"`
+		}{f.ID, f.Date, f.Tags, f.Body, frames[n].Caption, f.Media}); err != nil {
+			return nil, err
+		}
+	}
+	for path, v := range map[string]any{"memos/index.json": memos, "gallery/index.json": frames, "blog/index.json": entries, "stories/index.json": storyEntries} {
 		if err := addJSON(path, v); err != nil {
 			return nil, err
 		}

@@ -365,9 +365,17 @@ func TestBuildSite_RejectsBadInput(t *testing.T) {
 		{"bad memo date", "memos/index.json", `[{"id":1,"date":"now","body":"x"}]`},
 		{"memos not json", "memos/index.json", `{}`},
 		{"escaping frame dir", "gallery/index.json", `[{"id":1,"dir":"../x"}]`},
-		{"frame names a missing memo", "gallery/index.json", `[{"id":1,"dir":"001-x","image":"image.webp","thumb":"thumb.webp","memo":9}]`},
-		{"escaping frame image", "gallery/index.json", `[{"id":1,"dir":"001-x","image":"../../index.html","thumb":"thumb.webp"}]`},
-		{"hidden frame thumb", "gallery/index.json", `[{"id":1,"dir":"001-x","image":"image.webp","thumb":".thumb"}]`},
+		{"frame without media", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[]}]`},
+		{"old single image shape", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","caption":"x","image":"image.webp","thumb":"thumb.webp"}]`},
+		{"nine media", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[` + strings.TrimSuffix(strings.Repeat(`{"kind":"image","src":"1.webp","thumb":"1-thumb.webp"},`, 9), ",") + `]}]`},
+		{"unknown kind", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[{"kind":"audio","src":"1.webp","thumb":"1-thumb.webp"}]}]`},
+		{"escaping media src", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[{"kind":"image","src":"../../index.html","thumb":"1-thumb.webp"}]}]`},
+		{"hidden media src", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[{"kind":"image","src":".x.webp","thumb":"1-thumb.webp"}]}]`},
+		{"video as webp", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[{"kind":"video","src":"1.webp","thumb":"1-thumb.webp","poster":"1-poster.webp"}]}]`},
+		{"video without poster", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[{"kind":"video","src":"1.webm","thumb":"1-thumb.webp"}]}]`},
+		{"image as webm", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"x","media":[{"kind":"image","src":"1.webm","thumb":"1-thumb.webp"}]}]`},
+		{"bad frame date", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"soon","body":"x","media":[{"kind":"image","src":"1.webp","thumb":"1-thumb.webp"}]}]`},
+		{"long body", "gallery/index.json", `[{"id":1,"dir":"001-x","date":"2026-01-01T00:00:00Z","body":"` + strings.Repeat("x", 1001) + `","media":[{"kind":"image","src":"1.webp","thumb":"1-thumb.webp"}]}]`},
 		{"gallery not json", "gallery/index.json", `[{`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -455,7 +463,7 @@ func TestBuildSite_DerivesFromCanonicalData(t *testing.T) {
 	long := strings.Repeat("[word](https://example.com/) ", 30) + "雪雪雪 " + strings.Repeat("tail ", 40)
 	testWrite(t, "blog/all.json", fmt.Sprintf(`[{"id":1,"dir":"001-long","title":"Long","date":"2026-01-01T00:00:00Z","tags":[],"body":%q}]`, long))
 	testWrite(t, "blog/001-long/post.json", `{"title":"hand edit nothing reads"}`)
-	testWrite(t, "gallery/index.json", `[{"id":3,"dir":"003-frame","caption":"a <frame>","date":"2026-01-01T00:00:00Z","tags":["x"],"image":"image.webp","thumb":"thumb.webp","future":1}]`)
+	testWrite(t, "gallery/index.json", `[{"id":3,"dir":"003-frame","date":"2026-01-01T00:00:00Z","tags":["x"],"body":"a *frame*\n\nhttps://youtu.be/fsbikR9o8UI?t=90","caption":"stale","media":[{"kind":"video","src":"1.webm","thumb":"1-thumb.webp","poster":"1-poster.webp","width":1280,"height":720,"duration":2.5,"audio":true}]}]`)
 	if _, err := BuildSite(); err != nil {
 		t.Fatal(err)
 	}
@@ -466,11 +474,16 @@ func TestBuildSite_DerivesFromCanonicalData(t *testing.T) {
 	if post := testReadJSON[BlogPost](t, "blog/001-long/post.json"); post.Title != "Long" || post.Body != long {
 		t.Errorf("post.json was not rewritten from all.json: %+v", post)
 	}
-	if got, want := string(testRead(t, "gallery/003-frame/post.json")), "{\n  \"id\": 3,\n  \"caption\": \"a <frame>\",\n  \"date\": \"2026-01-01T00:00:00Z\",\n  \"tags\": [\n    \"x\"\n  ],\n  \"image\": \"image.webp\",\n  \"thumb\": \"thumb.webp\"\n}\n"; got != want {
-		t.Errorf("gallery post.json = %s", got)
+	post := testReadJSON[struct {
+		Caption string
+		Media   []Media
+	}](t, "gallery/003-frame/post.json")
+	if post.Caption != "a frame" || len(post.Media) != 1 || post.Media[0].Poster != "1-poster.webp" || !post.Media[0].Audio {
+		t.Errorf("gallery post.json = %+v", post)
 	}
-	if got := string(testRead(t, "gallery/index.json")); !strings.Contains(got, `"future":1`) {
-		t.Errorf("BuildSite rewrote the canonical gallery index: %s", got)
+	entry := testReadJSON[[]GalleryEntry](t, "gallery/index.json")[0]
+	if entry.Caption != "a frame" || !strings.Contains(entry.HTML, `data-yt-id="fsbikR9o8UI" data-yt-start="90" data-yt-time="1:30"`) || !reflect.DeepEqual(entry.Videos, []Video{{ID: "fsbikR9o8UI", Start: 90}}) {
+		t.Errorf("gallery index entry = %+v", entry)
 	}
 }
 
@@ -510,36 +523,6 @@ func TestBuildSite_MemoVideos(t *testing.T) {
 	}
 }
 
-func TestBuildSite_MemoImagesComeFromGallery(t *testing.T) {
-	t.Chdir(t.TempDir())
-	testSeed(t)
-	testWrite(t, "blog/all.json", "[]\n")
-	for _, dir := range []string{"gallery/003-c", "gallery/002-b", "gallery/001-a"} {
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	testWrite(t, "gallery/index.json", `[
-{"id":3,"dir":"003-c","image":"image.webp","thumb":"thumb.webp","memo":2},
-{"id":2,"dir":"002-b","image":"image.webp","thumb":"thumb.webp"},
-{"id":1,"dir":"001-a","image":"image.webp","thumb":"thumb.webp","memo":2}]`)
-	testWrite(t, "memos/index.json", `[{"id":2,"date":"2026-01-02T00:00:00Z","body":"two","images":[{"id":9,"image":"stale","thumb":"stale"}]},{"id":1,"date":"2026-01-01T00:00:00Z","body":"one"}]`)
-	if _, err := BuildSite(); err != nil {
-		t.Fatal(err)
-	}
-	memos := testReadJSON[[]Memo](t, "memos/index.json")
-	want := []Frame{
-		{ID: 1, Image: "gallery/001-a/image.webp", Thumb: "gallery/001-a/thumb.webp"},
-		{ID: 3, Image: "gallery/003-c/image.webp", Thumb: "gallery/003-c/thumb.webp"},
-	}
-	if !reflect.DeepEqual(memos[0].Images, want) || memos[1].Images != nil {
-		t.Errorf("memo images = %+v / %+v", memos[0].Images, memos[1].Images)
-	}
-	if post := testReadJSON[map[string]any](t, "gallery/003-c/post.json"); post["memo"] != 2.0 {
-		t.Errorf("frame post.json = %v", post)
-	}
-}
-
 func TestRender_MarkdownExtensions(t *testing.T) {
 	body := "# Head line\n\n" +
 		"- [x] done\n- [ ] todo\n\n" +
@@ -551,7 +534,7 @@ func TestRender_MarkdownExtensions(t *testing.T) {
 		"note[^1]\n\n[^1]: the note\n\n" +
 		"<input type=\"text\" value=\"x\"> <code class=\"evil\">c</code>"
 	for _, prefix := range []string{"", "m7-"} {
-		out, err := renderAs(body, prefix)
+		out, _, err := renderAs(body, prefix)
 		if err != nil {
 			t.Fatal(err)
 		}

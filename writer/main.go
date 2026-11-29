@@ -81,7 +81,7 @@ func main() {
 
 func routes(host, token string) *http.ServeMux {
 	page := template.Must(template.New("ui").Parse(uiHTML))
-	auth := site.Auth(host, token)
+	auth := site.Auth(host, token, 64<<20, 2*time.Minute)
 	mux := http.NewServeMux()
 	site.Mount(mux)
 	mux.Handle("GET /ui.css", http.FileServerFS(uiFiles))

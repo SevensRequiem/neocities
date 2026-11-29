@@ -48,7 +48,7 @@ func TestWriteFile_FailurePreservesFiles(t *testing.T) {
 func TestAuth_RejectsUnauthorized(t *testing.T) {
 	t.Chdir(t.TempDir())
 	calls := 0
-	handler := Auth("example.com", "test-token")(func(w http.ResponseWriter, r *http.Request) {
+	handler := Auth("example.com", "test-token", 64<<20, 2*time.Minute)(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if _, ok := r.Context().Deadline(); !ok {
 			t.Error("guarded request has no deadline")
@@ -128,8 +128,9 @@ func TestConvert_RejectsNonRasterUploads(t *testing.T) {
 		"text:/etc/passwd",
 	} {
 		err := Convert(t.Context(), strings.NewReader(body), "out.webp", "10x10")
-		if err == nil || !strings.Contains(err.Error(), "unsupported image type") {
-			t.Errorf("Convert(%q) = %v, want an unsupported image type error", body, err)
+		var rej Rejected
+		if !errors.As(err, &rej) || !strings.Contains(err.Error(), "unsupported file") {
+			t.Errorf("Convert(%q) = %v, want an unsupported file rejection", body, err)
 		}
 	}
 	if _, err := os.Stat("out.webp"); !errors.Is(err, fs.ErrNotExist) {
@@ -182,7 +183,7 @@ func TestPreview_MatchesBuild(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || res.Code != http.StatusOK {
 		t.Fatalf("preview: %d %s", res.Code, res.Body.String())
 	}
-	want, _ := render(body)
+	want, _, _ := render(body)
 	if out.HTML != string(want) || out.Words != Words(body) || !strings.Contains(out.HTML, "<td>1</td>") || strings.Contains(out.HTML, "alert") {
 		t.Errorf("preview = %+v, want html %q and %d words", out, want, Words(body))
 	}
