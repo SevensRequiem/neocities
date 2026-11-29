@@ -109,11 +109,13 @@ type StoryEntry struct {
 }
 
 // Memo is one element of memos/index.json. HTML and Videos are derived from
-// Body by BuildSite, so hand edits only need to touch Body.
+// Body and XPosts by BuildSite, so hand edits only need to touch Body.
+// XPosts is fetched by the poster and is not derived.
 type Memo struct {
 	ID     int     `json:"id"`
 	Date   string  `json:"date"`
 	Body   string  `json:"body"`
+	XPosts []XPost `json:"xposts,omitempty"`
 	HTML   string  `json:"html"`
 	Videos []Video `json:"videos,omitempty"`
 }

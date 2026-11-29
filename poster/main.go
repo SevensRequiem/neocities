@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
+	"log/slog"
 	"maps"
 	"mime/multipart"
 	"net/http"
@@ -203,6 +206,33 @@ func postBlog(w http.ResponseWriter, r *http.Request) {
 // maxFiles caps one post's uploads.
 const maxFiles = 8
 
+// fetchXPosts fetches the first four X posts body links to into staging, one
+// directory per post. One that fails stays a plain link, and the note says so.
+func fetchXPosts(ctx context.Context, body, staging string) ([]site.XPost, string) {
+	ids := site.XLinks(body)
+	var xposts []site.XPost
+	failed := 0
+	for _, id := range ids[:min(len(ids), 4)] {
+		dir := filepath.Join(staging, id)
+		if err := os.Mkdir(dir, 0o755); err != nil { // #nosec G301 -- becomes a public site directory
+			slog.Error("stage x post", "id", id, "err", err)
+			failed++
+			continue
+		}
+		x, err := site.FetchXPost(ctx, id, dir)
+		if err != nil {
+			slog.Error("fetch x post", "id", id, "err", err)
+			failed++
+			continue
+		}
+		xposts = append(xposts, x)
+	}
+	if failed == 0 {
+		return xposts, ""
+	}
+	return xposts, fmt.Sprintf(" :: %d x post(s) left as links, see the terminal", failed)
+}
+
 // postShare publishes a memo when it carries no file and a gallery post when it
 // does. Conversion (a transcode can take minutes) runs in a staging dir before
 // the site lock is taken, so the writer and blog posts are never blocked on it.
@@ -240,7 +270,19 @@ func postShare(w http.ResponseWriter, r *http.Request) {
 	commit, merge, push := r.FormValue("commit") != "", r.FormValue("merge") != "", r.FormValue("push") != ""
 	date := time.Now().UTC().Format(time.RFC3339)
 
+	if err := os.MkdirAll(".tmp", 0o700); err != nil {
+		site.Fail(w, "create staging dir", err)
+		return
+	}
+	staging, err := os.MkdirTemp(".tmp", "share-")
+	if err != nil {
+		site.Fail(w, "create staging dir", err)
+		return
+	}
+	defer os.RemoveAll(staging)
+
 	if len(uploads) == 0 {
+		xposts, note := fetchXPosts(r.Context(), body, staging)
 		release, err := site.Lock()
 		if err != nil {
 			site.Fail(w, "lock site", err)
@@ -252,30 +294,46 @@ func postShare(w http.ResponseWriter, r *http.Request) {
 			site.Fail(w, "read memos", err)
 			return
 		}
+		paths := []string{"memos/index.json"}
 		pages, err := site.Apply(func() error {
-			return site.WriteIndex("memos/index.json", index, site.Memo{ID: id, Date: date, Body: body})
+			for _, x := range xposts {
+				dst := filepath.Join("memos", "x", x.ID)
+				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { // #nosec G301 -- a public site directory
+					return err
+				}
+				// A post linked again is refetched; its old copy waits in staging
+				// until the memo is written.
+				if err := os.Rename(dst, filepath.Join(staging, "old-"+x.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+				if err := os.Rename(filepath.Join(staging, x.ID), dst); err != nil {
+					return err
+				}
+				paths = append(paths, dst)
+			}
+			return site.WriteIndex("memos/index.json", index, site.Memo{ID: id, Date: date, Body: body, XPosts: xposts})
 		}, func() error {
-			return site.WriteFile("memos/index.json", raw)
+			errs := []error{site.WriteFile("memos/index.json", raw)}
+			for _, x := range xposts {
+				dst, old := filepath.Join("memos", "x", x.ID), filepath.Join(staging, "old-"+x.ID)
+				if slices.Contains(paths, dst) {
+					errs = append(errs, os.RemoveAll(dst))
+				}
+				if _, err := os.Lstat(old); err == nil {
+					errs = append(errs, os.Rename(old, dst))
+				}
+			}
+			return errors.Join(errs...)
 		})
 		if err != nil {
 			site.Fail(w, "publish memo", err)
 			return
 		}
 		name := fmt.Sprintf("memo: %03d", id)
-		site.Reply(w, http.StatusOK, "done", name+" written"+site.Publish(r.Context(), commit, merge, push, name, append([]string{"memos/index.json"}, pages...)...))
+		site.Reply(w, http.StatusOK, "done", name+" written"+note+site.Publish(r.Context(), commit, merge, push, name, append(paths, pages...)...))
 		return
 	}
 
-	if err := os.MkdirAll(".tmp", 0o700); err != nil {
-		site.Fail(w, "create staging dir", err)
-		return
-	}
-	staging, err := os.MkdirTemp(".tmp", "share-")
-	if err != nil {
-		site.Fail(w, "create staging dir", err)
-		return
-	}
-	defer os.RemoveAll(staging)
 	media := make([]site.Media, 0, len(uploads))
 	for n, header := range uploads {
 		upload, err := header.Open()

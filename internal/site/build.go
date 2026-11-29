@@ -90,6 +90,14 @@ func newPolicy(yt bool) *bluemonday.Policy {
 	p.AllowAttrs("data-yt-list").Matching(youtubeListShape).OnElements("div")
 	p.AllowAttrs("aria-label").Matching(regexp.MustCompile(`^youtube playlist$`)).OnElements("a")
 	p.AllowAttrs("loading").Matching(regexp.MustCompile(`^lazy$`)).OnElements("img")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^xpost$`)).OnElements("div")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^xpost-(head|media|foot)$`)).OnElements("a")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^xpost-(avatar|img)$`)).OnElements("img")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^xpost-(name|user|cell|cell xpost-vid)$`)).OnElements("span")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^xpost-text$`)).OnElements("p")
+	p.AllowElements("time")
+	p.AllowAttrs("class").Matching(regexp.MustCompile(`^xpost-date$`)).OnElements("time")
+	p.AllowAttrs("datetime").Matching(regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`)).OnElements("time")
 	return p
 }
 
@@ -171,14 +179,14 @@ type sitemapURL struct {
 }
 
 func render(body string) ([]byte, []Video, error) {
-	return renderAs(body, "")
+	return renderAs(body, "", nil)
 }
 
-// renderAs is markdown to the final HTML: sanitized, YouTube links embedded in
-// place, sanitized again, with footnote ids prefixed by fnPrefix. Everything
-// derived from a body (excerpts, word counts, captions) reads this output. The
-// videos are the embedded ones.
-func renderAs(body, fnPrefix string) ([]byte, []Video, error) {
+// renderAs is markdown to the final HTML: sanitized, YouTube links and the X
+// links in xposts embedded in place, sanitized again, with footnote ids
+// prefixed by fnPrefix. Everything derived from a body (excerpts, word counts,
+// captions) reads this output. The videos are the embedded ones.
+func renderAs(body, fnPrefix string, xposts []XPost) ([]byte, []Video, error) {
 	src := []byte(body)
 	doc := markdown.Parser().Parse(gmtext.NewReader(src))
 	doc.OwnerDocument().AddMeta("fn", fnPrefix)
@@ -186,7 +194,7 @@ func renderAs(body, fnPrefix string) ([]byte, []Video, error) {
 	if err := markdown.Renderer().Render(&md, src, doc); err != nil {
 		return nil, nil, err
 	}
-	out, videos := embed(sanitizer.SanitizeBytes(md.Bytes()))
+	out, videos := embed(sanitizer.SanitizeBytes(md.Bytes()), xposts)
 	return embedSanitizer.SanitizeBytes(out), videos, nil
 }
 
@@ -487,7 +495,12 @@ func BuildSite() ([]string, error) {
 		if _, err := time.Parse(time.RFC3339, m.Date); err != nil {
 			return nil, fmt.Errorf("memos/index.json: memo %d: %w", m.ID, err)
 		}
-		body, videos, err := renderAs(m.Body, fmt.Sprintf("m%d-", m.ID))
+		for _, x := range m.XPosts {
+			if err := validXPost(x); err != nil {
+				return nil, fmt.Errorf("memos/index.json: memo %d: %w", m.ID, err)
+			}
+		}
+		body, videos, err := renderAs(m.Body, fmt.Sprintf("m%d-", m.ID), m.XPosts)
 		if err != nil {
 			return nil, fmt.Errorf("memos/index.json: memo %d: render markdown: %w", m.ID, err)
 		}
@@ -514,7 +527,7 @@ func BuildSite() ([]string, error) {
 		if utf8.RuneCountInString(f.Body) > 1000 {
 			return fail(errors.New("body is over 1000 characters"))
 		}
-		body, videos, err := renderAs(f.Body, fmt.Sprintf("g%d-", f.ID))
+		body, videos, err := renderAs(f.Body, fmt.Sprintf("g%d-", f.ID), nil)
 		if err != nil {
 			return fail(fmt.Errorf("render markdown: %w", err))
 		}

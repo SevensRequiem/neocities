@@ -124,27 +124,40 @@ func embedNode(v Video) *html.Node {
 type embedder struct {
 	seen   map[string]bool
 	videos []Video
+	xposts map[string]XPost
+	cards  int
 }
 
-// claim reports whether a is a YouTube link not yet embedded in this body.
-func (e *embedder) claim(a *html.Node) (Video, bool) {
+// claim returns the embed for a when it is a YouTube link, or an X link the
+// body has a fetched post for, not yet embedded in this body.
+func (e *embedder) claim(a *html.Node) (*html.Node, bool) {
 	if hasClass(a, "yt-play") {
-		return Video{}, false
+		return nil, false
 	}
-	v, ok := youtubeLink(attr(a, "href"))
+	href := attr(a, "href")
+	if id, ok := xLink(href); ok {
+		x, ok := e.xposts[id]
+		if !ok || e.seen["x:"+id] {
+			return nil, false
+		}
+		e.seen["x:"+id] = true
+		e.cards++
+		return xpostNode(x), true
+	}
+	v, ok := youtubeLink(href)
 	if !ok {
-		return Video{}, false
+		return nil, false
 	}
 	key := "v:" + v.ID
 	if v.ID == "" {
 		key = "l:" + v.List
 	}
 	if e.seen[key] {
-		return Video{}, false
+		return nil, false
 	}
 	e.seen[key] = true
 	e.videos = append(e.videos, v)
-	return v, true
+	return embedNode(v), true
 }
 
 // bare reports a link whose text is its own address: what a pasted URL becomes.
@@ -160,8 +173,8 @@ func bare(a *html.Node) bool {
 func (e *embedder) named(n *html.Node) []*html.Node {
 	var out []*html.Node
 	if n.Type == html.ElementNode && n.DataAtom == atom.A {
-		if v, ok := e.claim(n); ok {
-			out = append(out, embedNode(v))
+		if node, ok := e.claim(n); ok {
+			out = append(out, node)
 		}
 		return out
 	}
@@ -229,10 +242,10 @@ func (e *embedder) paragraph(p *html.Node) []*html.Node {
 		next := c.NextSibling
 		p.RemoveChild(c)
 		if c.Type == html.ElementNode && c.DataAtom == atom.A && bare(c) && endsLine(next) {
-			if v, ok := e.claim(c); ok {
+			if node, ok := e.claim(c); ok {
 				split = true
 				flush()
-				out = append(out, embedNode(v))
+				out = append(out, node)
 				c = next
 				continue
 			}
@@ -245,16 +258,20 @@ func (e *embedder) paragraph(p *html.Node) []*html.Node {
 	return out
 }
 
-// embed puts a lite YouTube embed where each video link is. A bare URL
-// paragraph is split around it; a named link stays and its embed follows its
-// block. It runs on sanitized HTML, and its output goes through the sanitizer
-// again, so only the markup in embedNode survives.
-func embed(rendered []byte) ([]byte, []Video) {
+// embed puts a lite YouTube embed where each video link is, and a card where
+// each X link with a fetched post is. A bare URL paragraph is split around
+// it; a named link stays and its embed follows its block. It runs on
+// sanitized HTML, and its output goes through the sanitizer again, so only
+// the markup in embedNode and xpostNode survives.
+func embed(rendered []byte, xposts []XPost) ([]byte, []Video) {
 	nodes, err := html.ParseFragment(bytes.NewReader(rendered), bodyContext)
 	if err != nil {
 		return rendered, nil
 	}
-	e := &embedder{seen: map[string]bool{}}
+	e := &embedder{seen: map[string]bool{}, xposts: map[string]XPost{}}
+	for _, x := range xposts {
+		e.xposts[x.ID] = x
+	}
 	var out []*html.Node
 	for _, n := range nodes {
 		if n.Type == html.ElementNode && n.DataAtom == atom.P {
@@ -264,7 +281,7 @@ func embed(rendered []byte) ([]byte, []Video) {
 		out = append(out, n)
 		out = append(out, e.named(n)...)
 	}
-	if len(e.videos) == 0 {
+	if len(e.videos) == 0 && e.cards == 0 {
 		return rendered, nil
 	}
 	var buf bytes.Buffer

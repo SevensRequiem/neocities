@@ -534,7 +534,7 @@ func TestRender_MarkdownExtensions(t *testing.T) {
 		"note[^1]\n\n[^1]: the note\n\n" +
 		"<input type=\"text\" value=\"x\"> <code class=\"evil\">c</code>"
 	for _, prefix := range []string{"", "m7-"} {
-		out, _, err := renderAs(body, prefix)
+		out, _, err := renderAs(body, prefix, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
