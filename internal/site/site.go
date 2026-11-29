@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -93,6 +92,8 @@ type GalleryEntry struct {
 	Tags    []string `json:"tags"`
 	Image   string   `json:"image"`
 	Thumb   string   `json:"thumb"`
+	// Memo is the id of the memo this frame was posted with, if any.
+	Memo int `json:"memo,omitempty"`
 }
 
 // StoryEntry is one element of stories/index.json.
@@ -115,33 +116,15 @@ type Memo struct {
 	Body   string  `json:"body"`
 	HTML   string  `json:"html"`
 	Videos []Video `json:"videos,omitempty"`
-	// Images live in MemoDir(ID); only names are stored so a hand edit cannot
-	// point the homepage outside it.
+	// Derived from the gallery frames whose memo field names this memo.
 	Images []Frame `json:"images,omitempty"`
 }
 
-// Frame is one uploaded picture: the full image and its square-friendly thumb.
+// Frame is a gallery frame as a memo shows it, with site-relative paths.
 type Frame struct {
+	ID    int    `json:"id"`
 	Image string `json:"image"`
 	Thumb string `json:"thumb"`
-}
-
-// MemoDir is where a memo's images live.
-func MemoDir(id int) string {
-	return fmt.Sprintf("memos/%03d", id)
-}
-
-// ConvertFrame writes f's full image and thumb into dir from one upload.
-func ConvertFrame(ctx context.Context, upload io.Reader, dir string, f Frame) error {
-	if err := Convert(ctx, upload, filepath.Join(dir, f.Image), "2000x2000>"); err != nil {
-		return err
-	}
-	full, err := os.Open(filepath.Join(dir, f.Image))
-	if err != nil {
-		return err
-	}
-	defer full.Close()
-	return Convert(ctx, full, filepath.Join(dir, f.Thumb), "800x800>")
 }
 
 // Video is a YouTube video a memo links to. ID is checked against the 11
@@ -245,9 +228,9 @@ func ReadIndex(path string) ([]byte, []json.RawMessage, int, error) {
 	return raw, entries, next, nil
 }
 
-// WriteIndex writes entry followed by entries, newest first.
-func WriteIndex(path string, entries []json.RawMessage, entry any) error {
-	all := []any{entry}
+// WriteIndex writes fresh (newest first) ahead of the existing entries.
+func WriteIndex(path string, entries []json.RawMessage, fresh ...any) error {
+	all := slices.Clone(fresh)
 	for _, e := range entries {
 		all = append(all, e)
 	}
@@ -444,7 +427,7 @@ func UI(page *template.Template, host string, data func() (any, error)) http.Han
 			Fail(w, "render ui", err)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: https://i.ytimg.com; frame-ancestors 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Cache-Control", "no-store")
 		if err := page.Execute(w, v); err != nil {
@@ -468,7 +451,7 @@ func Preview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"html": string(body), "words": len(strings.Fields(plain(body)))})
+	_ = json.NewEncoder(w).Encode(map[string]any{"html": string(body), "words": len(strings.Fields(plain(body))), "videos": videosIn(body)})
 }
 
 // LockSite takes the cross-process site lock that orders the poster, the

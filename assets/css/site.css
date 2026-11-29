@@ -1402,6 +1402,176 @@ button.panel-link {
   border-top: 1px dashed rgba(170, 170, 255, 0.18);
 }
 
+.post-body table,
+.memo-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.memo-body table {
+  width: max-content;
+  margin-inline: auto;
+}
+
+.post-body th,
+.post-body td,
+.memo-body th,
+.memo-body td {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+}
+
+.post-body th,
+.memo-body th {
+  font-weight: 400;
+  color: var(--text-bright);
+  background: var(--bg-panel);
+}
+
+.post-body tbody tr:nth-child(even),
+.memo-body tbody tr:nth-child(even) {
+  background: rgba(170, 170, 255, 0.04);
+}
+
+.post-body [align='center'],
+.memo-body [align='center'] {
+  text-align: center;
+}
+
+.post-body [align='right'],
+.memo-body [align='right'] {
+  text-align: right;
+}
+
+.post-body li:has(> input[type='checkbox']),
+.memo-body li:has(> input[type='checkbox']) {
+  list-style: none;
+  margin-left: -18px;
+}
+
+.post-body input[type='checkbox'],
+.memo-body input[type='checkbox'] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 11px;
+  height: 11px;
+  margin: 0 6px 0 0;
+  vertical-align: -1px;
+  border: 1px solid var(--border-bright);
+  background: var(--bg-darker);
+}
+
+.post-body input[type='checkbox']:checked::after,
+.memo-body input[type='checkbox']:checked::after {
+  content: '✓';
+  font-size: 9px;
+  line-height: 1;
+  color: var(--lcd-green);
+}
+
+.post-body kbd,
+.memo-body kbd {
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 0.92em;
+  color: var(--text-bright);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-bright);
+  border-bottom-width: 2px;
+}
+
+.post-body mark,
+.memo-body mark {
+  padding: 0 2px;
+  color: var(--bg-dark);
+  background: var(--accent);
+}
+
+.post-body dl,
+.memo-body dl {
+  text-align: left;
+}
+
+.post-body dt,
+.memo-body dt {
+  color: var(--text-bright);
+}
+
+.post-body dd,
+.memo-body dd {
+  margin: 2px 0 6px 16px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+  color: var(--text-dim);
+}
+
+.post-body details,
+.memo-body details {
+  padding: 6px 10px;
+  text-align: left;
+  background: var(--bg-darker);
+  border: 1px dashed var(--border-bright);
+}
+
+.post-body summary,
+.memo-body summary {
+  cursor: pointer;
+  color: var(--accent-lavender);
+}
+
+.post-body details[open] > summary,
+.memo-body details[open] > summary {
+  margin-bottom: 6px;
+}
+
+.post-body del,
+.memo-body del {
+  opacity: 0.6;
+}
+
+.post-body sup a,
+.memo-body sup a {
+  text-decoration: none;
+  color: var(--accent-cyan);
+}
+
+.post-body .footnotes,
+.memo-body .footnotes {
+  font-size: 0.9em;
+  text-align: left;
+  color: var(--text-dim);
+}
+
+.post-body .footnotes hr,
+.memo-body .footnotes hr {
+  border: 0;
+  border-top: 1px dashed var(--border);
+}
+
+.post-body .footnote-backref,
+.memo-body .footnote-backref {
+  text-decoration: none;
+}
+
+.post-body h1[id],
+.post-body h2[id],
+.post-body h3[id],
+.post-body h4[id] {
+  scroll-margin-top: 24px;
+}
+
+.viewer-tags .viewer-memo {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--text-bright);
+  text-decoration-color: var(--accent-pink);
+  text-underline-offset: 3px;
+}
+
 .weblog-tools {
   display: flex;
   flex-wrap: wrap;

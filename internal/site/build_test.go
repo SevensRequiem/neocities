@@ -58,7 +58,7 @@ func TestBuildSite_RendersCrawlablePages(t *testing.T) {
 		`<span class="entry-tag post-tags">#deep-tech</span>`,
 		`<h1 class="post-title">newer &lt;&amp;&gt;</h1>`,
 		`<blockquote class="post-quote">said &lt;&amp;&gt;</blockquote>`,
-		`<h1>Heading</h1>`,
+		`<h1 id="heading">Heading</h1>`,
 		`line<br>next`,
 		`<a href="https://example.com/" rel="noreferrer noopener" target="_blank">out</a>`,
 		`<a href="/shrine.html">in</a>`,
@@ -130,7 +130,7 @@ func TestBuildSite_RendersCrawlablePages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(feed.Items) != 2 || feed.Items[0].Link != "https://requiem.moe/blog/002-newer/" || feed.Items[0].Creator != "requiem" ||
-		!strings.Contains(feed.Items[0].Content, "<h1>Heading</h1>") || strings.Contains(feed.Items[0].Content, "alert(1)") {
+		!strings.Contains(feed.Items[0].Content, `<h1 id="heading">Heading</h1>`) || strings.Contains(feed.Items[0].Content, "alert(1)") {
 		t.Errorf("unexpected feed items: %+v", feed.Items)
 	}
 
@@ -365,12 +365,14 @@ func TestBuildSite_RejectsBadInput(t *testing.T) {
 		{"bad memo date", "memos/index.json", `[{"id":1,"date":"now","body":"x"}]`},
 		{"memos not json", "memos/index.json", `{}`},
 		{"escaping frame dir", "gallery/index.json", `[{"id":1,"dir":"../x"}]`},
-		{"escaping memo image", "memos/index.json", `[{"id":1,"date":"2026-01-01T00:00:00Z","body":"x","images":[{"image":"../../index.html","thumb":"1-thumb.webp"}]}]`},
+		{"frame names a missing memo", "gallery/index.json", `[{"id":1,"dir":"001-x","image":"image.webp","thumb":"thumb.webp","memo":9}]`},
+		{"escaping frame image", "gallery/index.json", `[{"id":1,"dir":"001-x","image":"../../index.html","thumb":"thumb.webp"}]`},
+		{"hidden frame thumb", "gallery/index.json", `[{"id":1,"dir":"001-x","image":"image.webp","thumb":".thumb"}]`},
 		{"gallery not json", "gallery/index.json", `[{`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			for _, dir := range []string{"blog/001-x", "stories/001-x/y"} {
+			for _, dir := range []string{"blog/001-x", "stories/001-x/y", "gallery/001-x"} {
 				if err := os.MkdirAll(dir, 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -505,6 +507,79 @@ func TestBuildSite_MemoVideos(t *testing.T) {
 				t.Errorf("videos = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestBuildSite_MemoImagesComeFromGallery(t *testing.T) {
+	t.Chdir(t.TempDir())
+	testSeed(t)
+	testWrite(t, "blog/all.json", "[]\n")
+	for _, dir := range []string{"gallery/003-c", "gallery/002-b", "gallery/001-a"} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testWrite(t, "gallery/index.json", `[
+{"id":3,"dir":"003-c","image":"image.webp","thumb":"thumb.webp","memo":2},
+{"id":2,"dir":"002-b","image":"image.webp","thumb":"thumb.webp"},
+{"id":1,"dir":"001-a","image":"image.webp","thumb":"thumb.webp","memo":2}]`)
+	testWrite(t, "memos/index.json", `[{"id":2,"date":"2026-01-02T00:00:00Z","body":"two","images":[{"id":9,"image":"stale","thumb":"stale"}]},{"id":1,"date":"2026-01-01T00:00:00Z","body":"one"}]`)
+	if _, err := BuildSite(); err != nil {
+		t.Fatal(err)
+	}
+	memos := testReadJSON[[]Memo](t, "memos/index.json")
+	want := []Frame{
+		{ID: 1, Image: "gallery/001-a/image.webp", Thumb: "gallery/001-a/thumb.webp"},
+		{ID: 3, Image: "gallery/003-c/image.webp", Thumb: "gallery/003-c/thumb.webp"},
+	}
+	if !reflect.DeepEqual(memos[0].Images, want) || memos[1].Images != nil {
+		t.Errorf("memo images = %+v / %+v", memos[0].Images, memos[1].Images)
+	}
+	if post := testReadJSON[map[string]any](t, "gallery/003-c/post.json"); post["memo"] != 2.0 {
+		t.Errorf("frame post.json = %v", post)
+	}
+}
+
+func TestRender_MarkdownExtensions(t *testing.T) {
+	body := "# Head line\n\n" +
+		"- [x] done\n- [ ] todo\n\n" +
+		"| l | c | r |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n\n" +
+		"term\n: meaning\n\n" +
+		"press <kbd>ctrl</kbd>, ~~gone~~, <mark>lit</mark>\n\n" +
+		"<details><summary>spoiler</summary>hidden</details>\n\n" +
+		"```go\nfmt.Println(1)\n```\n\n" +
+		"note[^1]\n\n[^1]: the note\n\n" +
+		"<input type=\"text\" value=\"x\"> <code class=\"evil\">c</code>"
+	for _, prefix := range []string{"", "m7-"} {
+		out, err := renderAs(body, prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(out)
+		for _, want := range []string{
+			`<h1 id="head-line">`,
+			`<input checked="" disabled="" type="checkbox"`,
+			`<input disabled="" type="checkbox"`,
+			`<th align="left">`, `<td align="center">`, `<td align="right">`,
+			"<dt>term</dt>", "<dd>meaning</dd>",
+			"<kbd>ctrl</kbd>", "<del>gone</del>", "<mark>lit</mark>",
+			"<details><summary>spoiler</summary>",
+			`<code class="language-go">`,
+			`id="` + prefix + `fnref:1"`, `href="#` + prefix + `fn:1"`, `<li id="` + prefix + `fn:1"`,
+			`class="footnotes"`,
+		} {
+			if !strings.Contains(html, want) {
+				t.Errorf("prefix %q: missing %s in\n%s", prefix, want, html)
+			}
+		}
+		for _, banned := range []string{`type="text"`, `class="evil"`} {
+			if strings.Contains(html, banned) {
+				t.Errorf("prefix %q: sanitizer kept %s", prefix, banned)
+			}
+		}
+	}
+	if got := Plain("**loud** and [linked](https://example.com/)\n\n- one\n- two"); got != "loud and linked one two" {
+		t.Errorf("Plain = %q", got)
 	}
 }
 

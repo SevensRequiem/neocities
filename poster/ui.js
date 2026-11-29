@@ -1,11 +1,10 @@
 (function () {
   var token = document.querySelector('meta[name="poster-token"]').content;
-  var forms = [document.getElementById('form-blog'), document.getElementById('form-gallery'), document.getElementById('form-memo')];
-  var tabs = [document.getElementById('tab-blog'), document.getElementById('tab-gallery'), document.getElementById('tab-memo')];
+  var forms = [document.getElementById('form-blog'), document.getElementById('form-share')];
+  var tabs = [document.getElementById('tab-blog'), document.getElementById('tab-share')];
   var memoCount = document.getElementById('memo-count');
-  var previewImg = document.getElementById('preview-img');
-  var previewGrid = document.getElementById('preview-grid');
-  var previewBody = document.getElementById('preview-body');
+  var next = document.querySelector('meta[name="poster-next"]').content.split(' ').map(Number);
+  var frame = document.getElementById('preview-frame');
   var statusLine = document.getElementById('status-line');
 
   var commonTags = JSON.parse(document.querySelector('meta[name="poster-tags"]').content);
@@ -69,9 +68,137 @@
     renderTags();
   });
 
-
   var previewTimer = 0;
   var previewSeq = 0;
+  var previewURLs = [];
+  var lastOut = { html: '', words: 0, videos: [] };
+
+  frame.srcdoc = '<!doctype html><html lang="en"><head><meta charset="utf-8" /><link rel="stylesheet" href="/site/assets/css/site.css" /></head><body><div id="root"></div></body></html>';
+  frame.addEventListener('load', function () {
+    var root = frame.contentDocument.getElementById('root');
+    root.style.display = 'flex';
+    root.style.flexDirection = 'column';
+    root.style.gap = '18px';
+    root.style.padding = '18px';
+    paint();
+  });
+
+  function el(tag, className, text) {
+    var node = frame.contentDocument.createElement(tag);
+    node.className = className;
+    node.textContent = text || '';
+    return node;
+  }
+
+  function picture(file, className) {
+    var img = el('img', className);
+    var url = URL.createObjectURL(file);
+    previewURLs.push(url);
+    img.src = url;
+    img.alt = '';
+    return img;
+  }
+
+  function stamp() {
+    return new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+  }
+
+  function tagLine(form) {
+    return form.elements.tags.value.split(',').filter(Boolean).map(function (tag) {
+      return '#' + tag.toLowerCase().replace(/\s+/g, '-');
+    }).join(' ');
+  }
+
+  function blogCard(form, out) {
+    var card = el('article', 'entry-card post-card');
+    var head = el('header', 'entry-head');
+    head.append(el('span', 'panel-title', '::ENTRY.' + String(next[0]).padStart(3, '0')), el('span', 'entry-tag', stamp() + ' :: ' + out.words + ' words'));
+    card.append(head);
+    var file = form.elements.image.files[0];
+    if (file) {
+      var shot = el('div', 'mosaic-frame post-frame');
+      shot.append(picture(file, 'mosaic-img'));
+      card.append(shot);
+    }
+    var heading = el('div', 'post-heading');
+    heading.append(el('h1', 'post-title', form.elements.title.value.trim() || 'untitled'));
+    if (tagLine(form)) heading.append(el('span', 'entry-tag post-tags', tagLine(form)));
+    card.append(heading);
+    if (form.elements.quote.value.trim()) card.append(el('blockquote', 'post-quote', form.elements.quote.value.trim()));
+    var body = el('div', 'post-body');
+    body.innerHTML = out.html;
+    card.append(body);
+    return [card];
+  }
+
+  function shareCards(form, out) {
+    var files = Array.from(form.elements.images.files).slice(0, 8);
+    var text = form.elements.body.value.trim();
+    var cards = [];
+    if (form.elements.memo.checked && (text || files.length)) {
+      var strip = el('aside', 'memo-strip memo-hue-' + ((next[1] - 1) % 7));
+      var head = el('header', 'memo-head');
+      head.append(el('span', 'memo-id', '◈ MEMO.' + String(next[1]).padStart(3, '0')), el('span', 'memo-stamp', new Date().toISOString().slice(0, 16).replace(/-/g, '.').replace('T', ' ')));
+      strip.append(head);
+      if (text) {
+        var body = el('div', 'memo-body');
+        body.innerHTML = out.html;
+        strip.append(body);
+      }
+      if (files.length) {
+        var grid = el('div', 'memo-images memo-images-' + Math.min(files.length, 3));
+        files.forEach(function (f) {
+          var tile = el('span', 'memo-image');
+          tile.append(picture(f, ''));
+          grid.append(tile);
+        });
+        strip.append(grid);
+      }
+      out.videos.forEach(function (v) {
+        var box = el('div', 'memo-video');
+        var play = el('span', 'video-play');
+        var thumb = el('img', 'memo-video-thumb');
+        thumb.src = 'https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg';
+        thumb.alt = '';
+        play.append(thumb, el('span', 'video-glyph', '►'), el('span', 'memo-video-tag', 'youtube'));
+        box.append(play);
+        strip.append(box);
+      });
+      cards.push(strip);
+    }
+    if (files.length) {
+      var holder = el('div', 'body');
+      holder.innerHTML = out.html;
+      var caption = holder.textContent.replace(/\s+/g, ' ').trim();
+      var gallery = el('article', 'entry-card gallery-card');
+      var label = el('header', 'entry-head');
+      label.style.padding = '12px 14px 0';
+      label.append(el('span', 'panel-title', '::GALLERY'), el('span', 'entry-tag', files.length + ' new frame' + (files.length > 1 ? 's' : '') + (tagLine(form) ? ' :: ' + tagLine(form) : '')));
+      var tiles = el('div', 'gallery-grid');
+      tiles.style.paddingTop = '10px';
+      files.forEach(function (f) {
+        var tile = el('span', 'gallery-tile');
+        var meta = el('span', 'gallery-meta');
+        meta.append(el('span', 'gallery-meta-cap', caption), el('span', 'gallery-meta-stamp', stamp()));
+        tile.append(picture(f, ''), meta);
+        tiles.append(tile);
+      });
+      gallery.append(label, tiles);
+      cards.push(gallery);
+    }
+    if (!cards.length) cards.push(el('p', 'entry-tag', form.elements.memo.checked ? 'write something or attach an image.' : 'a gallery-only post needs an image.'));
+    return cards;
+  }
+
+  function paint() {
+    var doc = frame.contentDocument;
+    var root = doc && doc.getElementById('root');
+    if (!root) return;
+    previewURLs.forEach(URL.revokeObjectURL);
+    previewURLs = [];
+    var form = forms[0].hidden ? forms[1] : forms[0];
+    root.replaceChildren.apply(root, form === forms[0] ? blogCard(form, lastOut) : shareCards(form, lastOut));
+  }
 
   function fetchPreview(text) {
     var seq = ++previewSeq;
@@ -86,36 +213,24 @@
       .then(function (out) {
         if (seq !== previewSeq) return;
         if (out.error) throw new Error(out.error);
-        previewBody.innerHTML = out.html;
+        lastOut = { html: out.html, words: out.words, videos: out.videos || [] };
+        paint();
       })
       .catch(function (err) {
-        if (seq === previewSeq) previewBody.textContent = 'preview lost: ' + err.message;
+        if (seq !== previewSeq) return;
+        lastOut = { html: '', words: 0, videos: [] };
+        paint();
+        var root = frame.contentDocument && frame.contentDocument.getElementById('root');
+        if (root) root.prepend(el('p', 'entry-tag', 'preview lost: ' + err.message));
       });
   }
 
   function renderPreview() {
-    var form = forms.filter(function (f) {
-      return !f.hidden;
-    })[0];
-    var text = form.elements.body ? form.elements.body.value : form.elements.caption.value;
+    var form = forms[0].hidden ? forms[1] : forms[0];
     clearTimeout(previewTimer);
-    previewTimer = setTimeout(fetchPreview, 250, text);
-    memoCount.textContent = [...forms[2].elements.body.value.trim()].length + ' / 1000';
-    var file = form.elements.image && form.elements.image.files[0];
-    URL.revokeObjectURL(previewImg.src);
-    previewImg.hidden = !file;
-    if (file) previewImg.src = URL.createObjectURL(file);
-    previewGrid.querySelectorAll('img').forEach(function (img) {
-      URL.revokeObjectURL(img.src);
-    });
-    var files = form.elements.images ? Array.from(form.elements.images.files) : [];
-    previewGrid.hidden = !files.length;
-    previewGrid.replaceChildren.apply(previewGrid, files.map(function (f) {
-      var img = document.createElement('img');
-      img.src = URL.createObjectURL(f);
-      img.alt = '';
-      return img;
-    }));
+    previewTimer = setTimeout(fetchPreview, 250, form.elements.body.value);
+    memoCount.textContent = [...forms[1].elements.body.value.trim()].length + ' / 1000';
+    paint();
   }
 
   var workspace = document.querySelector('.workspace');

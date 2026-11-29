@@ -336,13 +336,11 @@ func TestPostImageMetadata(t *testing.T) {
 			if err := png.Encode(&upload, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
 				t.Fatal(err)
 			}
-			req := blogRequest(t, map[string]string{"title": "Image post", "caption": "Image post", "body": "image body"}, upload.Bytes())
-			req.URL.Path = "/" + section
 			res := httptest.NewRecorder()
 			if section == "blog" {
-				postBlog(res, req)
+				postBlog(res, blogRequest(t, map[string]string{"title": "Image post", "body": "image body"}, upload.Bytes()))
 			} else {
-				postGallery(res, req)
+				postShare(res, shareRequest(t, map[string]string{"body": "Image post"}, 1))
 			}
 			if res.Code != http.StatusOK {
 				t.Fatalf("POST /%s: %d %s", section, res.Code, res.Body.String())
@@ -590,7 +588,7 @@ func testEqualJSON(t *testing.T, got, want []byte) {
 	}
 }
 
-func TestPostMemo_Validation(t *testing.T) {
+func TestPostShare_MemoValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		want       int
@@ -612,7 +610,7 @@ func TestPostMemo_Validation(t *testing.T) {
 			testWrite(t, "blog/all.json", "[]\n")
 			testPostDirs(t)
 			res := httptest.NewRecorder()
-			postMemo(res, blogRequest(t, map[string]string{"body": tc.body}))
+			postShare(res, blogRequest(t, map[string]string{"memo": "on", "body": tc.body}))
 			if res.Code != tc.want {
 				t.Fatalf("POST /memo: %d %s, want %d", res.Code, res.Body.String(), tc.want)
 			}
@@ -630,35 +628,9 @@ func TestPostMemo_Validation(t *testing.T) {
 	}
 }
 
-func TestPostMemo_Images(t *testing.T) {
+func TestPostShare_Images(t *testing.T) {
 	if _, err := exec.LookPath("magick"); err != nil {
 		t.Skipf("ImageMagick unavailable: %v", err)
-	}
-	var pic bytes.Buffer
-	if err := png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
-		t.Fatal(err)
-	}
-	memoRequest := func(body string, images int) *http.Request {
-		var buf bytes.Buffer
-		form := multipart.NewWriter(&buf)
-		if err := form.WriteField("body", body); err != nil {
-			t.Fatal(err)
-		}
-		for range images {
-			part, err := form.CreateFormFile("images", "upload.png")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := part.Write(pic.Bytes()); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := form.Close(); err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequest(http.MethodPost, "/memo", &buf)
-		req.Header.Set("Content-Type", form.FormDataContentType())
-		return req
 	}
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir("blog", 0o755); err != nil {
@@ -667,32 +639,92 @@ func TestPostMemo_Images(t *testing.T) {
 	testWrite(t, "blog/all.json", "[]\n")
 	testPostDirs(t)
 
-	res := httptest.NewRecorder()
-	postMemo(res, memoRequest("", maxMemoImages+1))
-	if res.Code != http.StatusBadRequest {
-		t.Fatalf("too many images: %d %s", res.Code, res.Body.String())
+	for _, tc := range []struct {
+		name   string
+		fields map[string]string
+		images int
+	}{
+		{"too many images", map[string]string{"memo": "on"}, maxImages + 1},
+		{"gallery-only without an image", map[string]string{"body": "words"}, 0},
+	} {
+		res := httptest.NewRecorder()
+		postShare(res, shareRequest(t, tc.fields, tc.images))
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", tc.name, res.Code, res.Body.String())
+		}
 	}
-	res = httptest.NewRecorder()
-	postMemo(res, memoRequest("", 2))
+
+	res := httptest.NewRecorder()
+	postShare(res, shareRequest(t, map[string]string{"memo": "on", "tags": "snow"}, 2))
 	if res.Code != http.StatusOK {
 		t.Fatalf("image-only memo: %d %s", res.Code, res.Body.String())
 	}
 	memos := testReadJSON[[]site.Memo](t, "memos/index.json")
-	want := []site.Frame{{Image: "1.webp", Thumb: "1-thumb.webp"}, {Image: "2.webp", Thumb: "2-thumb.webp"}}
+	want := []site.Frame{
+		{ID: 1, Image: "gallery/001-untitled/image.webp", Thumb: "gallery/001-untitled/thumb.webp"},
+		{ID: 2, Image: "gallery/002-untitled/image.webp", Thumb: "gallery/002-untitled/thumb.webp"},
+	}
 	if len(memos) != 1 || memos[0].ID != 1 || !reflect.DeepEqual(memos[0].Images, want) {
 		t.Fatalf("memos = %+v", memos)
 	}
+	frames := testReadJSON[[]site.GalleryEntry](t, "gallery/index.json")
+	if len(frames) != 2 || frames[0].ID != 2 || frames[1].ID != 1 || frames[0].Memo != 1 || !reflect.DeepEqual(frames[1].Tags, []string{"snow"}) {
+		t.Fatalf("frames = %+v", frames)
+	}
 	for _, f := range want {
 		for _, name := range []string{f.Image, f.Thumb} {
-			raw, err := os.ReadFile(filepath.Join("memos/001", name))
+			raw, err := os.ReadFile(name)
 			if err != nil || len(raw) < 12 || string(raw[8:12]) != "WEBP" {
-				t.Errorf("memos/001/%s is not a webp: %v", name, err)
+				t.Errorf("%s is not a webp: %v", name, err)
 			}
 		}
 	}
+
+	res = httptest.NewRecorder()
+	postShare(res, shareRequest(t, map[string]string{"body": "just **a** picture, nothing to say about it at any real length"}, 1))
+	if res.Code != http.StatusOK {
+		t.Fatalf("gallery-only: %d %s", res.Code, res.Body.String())
+	}
+	if memos := testReadJSON[[]site.Memo](t, "memos/index.json"); len(memos) != 1 {
+		t.Errorf("gallery-only post made a memo: %+v", memos)
+	}
+	frames = testReadJSON[[]site.GalleryEntry](t, "gallery/index.json")
+	if f := frames[0]; f.ID != 3 || f.Memo != 0 || f.Caption != "just a picture, nothing to say about it at any real length" || f.Dir != "003-just-a-picture-nothing-to-say-about-it" {
+		t.Errorf("gallery-only frame = %+v", f)
+	}
 }
 
-func TestPostMemo_PrependsSanitized(t *testing.T) {
+func shareRequest(t *testing.T, fields map[string]string, images int) *http.Request {
+	t.Helper()
+	var pic bytes.Buffer
+	if err := png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	for name, value := range fields {
+		if err := form.WriteField(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range images {
+		part, err := form.CreateFormFile("images", "upload.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(pic.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/share", &buf)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	return req
+}
+
+func TestPostShare_MemoPrependsSanitized(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir("blog", 0o755); err != nil {
 		t.Fatal(err)
@@ -702,7 +734,7 @@ func TestPostMemo_PrependsSanitized(t *testing.T) {
 	testWrite(t, "memos/index.json", `[{"id":4,"date":"2026-01-01T00:00:00Z","body":"older","html":"<p>older</p>\n"}]`)
 	for _, body := range []string{"first\r\nline", "**loud** <script>alert(1)</script><img src=x onerror=alert(2)> [x](https://example.com/)"} {
 		res := httptest.NewRecorder()
-		postMemo(res, blogRequest(t, map[string]string{"body": body}))
+		postShare(res, blogRequest(t, map[string]string{"memo": "on", "body": body}))
 		if res.Code != http.StatusOK {
 			t.Fatalf("POST /memo: %d %s", res.Code, res.Body.String())
 		}
@@ -725,7 +757,7 @@ func TestPostMemo_PrependsSanitized(t *testing.T) {
 	}
 }
 
-func TestPostMemo_BuildFailureRestoresIndex(t *testing.T) {
+func TestPostShare_MemoBuildFailureRestoresIndex(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir("blog", 0o755); err != nil {
 		t.Fatal(err)
@@ -734,7 +766,7 @@ func TestPostMemo_BuildFailureRestoresIndex(t *testing.T) {
 	testPostDirs(t)
 	before := testTree(t, ".")
 	res := httptest.NewRecorder()
-	postMemo(res, blogRequest(t, map[string]string{"body": "lost"}))
+	postShare(res, blogRequest(t, map[string]string{"memo": "on", "body": "lost"}))
 	if res.Code != http.StatusInternalServerError {
 		t.Errorf("POST /memo: %d %s", res.Code, res.Body.String())
 	}
@@ -743,7 +775,28 @@ func TestPostMemo_BuildFailureRestoresIndex(t *testing.T) {
 	}
 }
 
-func TestPostMemo_Commit(t *testing.T) {
+func TestPostShare_BuildFailureRemovesFrames(t *testing.T) {
+	if _, err := exec.LookPath("magick"); err != nil {
+		t.Skipf("ImageMagick unavailable: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("blog", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testWrite(t, "blog/all.json", `[{"id":1,"dir":"../escape","date":"2026-01-01T00:00:00Z"}]`)
+	testPostDirs(t)
+	before := testTree(t, ".")
+	res := httptest.NewRecorder()
+	postShare(res, shareRequest(t, map[string]string{"memo": "on", "body": "lost"}, 2))
+	if res.Code != http.StatusInternalServerError {
+		t.Errorf("POST /share: %d %s", res.Code, res.Body.String())
+	}
+	if after := testTree(t, "."); !reflect.DeepEqual(after, before) {
+		t.Errorf("failed post changed files: %v", after)
+	}
+}
+
+func TestPostShare_MemoCommit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("git unavailable: %v", err)
 	}
@@ -765,7 +818,7 @@ func TestPostMemo_Commit(t *testing.T) {
 	testGit(t, "add", "--", ".")
 	testGit(t, "commit", "-m", "seed")
 	res := httptest.NewRecorder()
-	postMemo(res, blogRequest(t, map[string]string{"body": "hello", "commit": "on"}))
+	postShare(res, blogRequest(t, map[string]string{"memo": "on", "body": "hello", "commit": "on"}))
 	if res.Code != http.StatusOK || !strings.HasSuffix(res.Body.String(), "\"memo: 001 written :: committed\"}\n") {
 		t.Fatalf("POST /memo: %d %s", res.Code, res.Body.String())
 	}

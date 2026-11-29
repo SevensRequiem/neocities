@@ -121,6 +121,14 @@
         return el('span', '', '#' + tag.toLowerCase().replace(/\s+/g, '-'));
       })
     );
+    if (slide.memo) {
+      var back = el('a', 'viewer-memo', '◈ memo.' + String(slide.memo).padStart(3, '0'));
+      back.href = '#memo-' + slide.memo;
+      back.addEventListener('click', function () {
+        viewer.close();
+      });
+      document.getElementById('lightbox-tags').append(back);
+    }
     var dots = document.getElementById('lightbox-dots');
     dots.replaceChildren.apply(dots, many ? viewerSlides.map(function (s, i) {
       return el('i', i === viewerAt ? 'on' : '');
@@ -165,10 +173,9 @@
       if (memo.body) strip.append(body);
       var images = memo.images || [];
       if (images.length) {
-        var base = './memos/' + String(memo.id).padStart(3, '0') + '/';
         var caption = body.textContent.trim();
         var slides = images.map(function (f) {
-          return { src: base + f.image, caption: caption, stamp: stampOf(memo.date), tags: [] };
+          return { src: './' + f.image, caption: caption, stamp: stampOf(memo.date), tags: [] };
         });
         var grid = el('div', 'memo-images memo-images-' + Math.min(images.length, 3));
         images.forEach(function (f, n) {
@@ -176,7 +183,7 @@
           tile.type = 'button';
           tile.setAttribute('aria-label', 'open image ' + (n + 1));
           var img = el('img', '');
-          img.src = base + f.thumb;
+          img.src = './' + f.thumb;
           img.alt = '';
           img.loading = 'lazy';
           tile.append(img);
@@ -490,7 +497,8 @@
           src: base + item.image,
           caption: item.caption,
           stamp: stampOf(item.date),
-          tags: item.tags || []
+          tags: item.tags || [],
+          memo: item.memo
         };
       });
       index.forEach(function (item, n) {
