@@ -609,28 +609,21 @@
       d.forEach(function (m) {
         var md = parse(m.body);
         card(rows('memo ' + pad3(m.id) + ' · ' + stamp(m.date), SM, C.teal, 18, w).concat(blockRows(md.blocks, w)), null, C.teal);
-        var shots = m.images || [], base = ROOT + 'memos/' + pad3(m.id) + '/';
-        var n = Math.min(shots.length, 3), cw = (Math.min(L.view.w - 14, 480) - (n - 1) * 6) / n;
-        for (var i = 0; i < shots.length; i += n) {
-          cells(cw + 6, shots.slice(i, i + n).map(function (f, j) {
-            var im = pic(base + f.thumb);
-            return {
-              x: 14 + j * (cw + 6), w: cw, act: base + f.image,
-              paint: function (x, y, hot) {
-                frameImg(im, x, y, cw, cw, true, hot);
-              }
-            };
-          }));
-        }
         (m.videos || []).forEach(function (v) {
-          var im = pic('https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg');
+          var im = v.id && pic('https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg');
           var vw = Math.min(L.view.w - 14, 480), vh = Math.round(vw * 9 / 16);
           add(vh + 10, function (x, y, w2, hot) {
-            frameImg(im, x + 14, y, vw, vh, true, hot);
+            if (im) frameImg(im, x + 14, y, vw, vh, true, hot);
+            else {
+              g.fillStyle = 'rgba(2,3,8,0.7)';
+              g.fillRect(x + 14, y, vw, vh);
+              g.strokeStyle = hot ? C.vio : C.faint;
+              g.strokeRect(x + 14.5, y + 0.5, vw - 1, vh - 1);
+            }
             g.font = BODY;
             g.fillStyle = hot ? C.pink : C.ink;
-            g.fillText('▶ play video ↗', x + 26, y + vh - 14);
-          }, 'https://www.youtube.com/watch?v=' + v.id + (v.start ? '&t=' + v.start + 's' : ''));
+            g.fillText(v.id ? '▶ play video ↗' : '▶ youtube playlist ↗', x + 26, y + vh - 14);
+          }, v.id ? 'https://www.youtube.com/watch?v=' + v.id + (v.start ? '&t=' + v.start + 's' : '') : 'https://www.youtube.com/playlist?list=' + v.list);
         });
         if (md.links.length) {
           contentH -= 6;
@@ -642,16 +635,24 @@
 
     gallery: function () {
       var d = D.gallery;
-      heading('gallery', d ? d.length + ' frames' : '');
+      heading('gallery', d ? d.length + ' posts' : '');
       if (!ready(d, 'gallery/index.json')) return;
       var n = Math.max(2, Math.floor((L.view.w + 12) / 172)), cw = (L.view.w - (n - 1) * 12) / n;
       for (var i = 0; i < d.length; i += n) {
         cells(cw + 38, d.slice(i, i + n).map(function (f, j) {
-          var im = pic(ROOT + 'gallery/' + f.dir + '/' + f.thumb);
+          var im = pic(ROOT + 'gallery/' + f.dir + '/' + f.media[0].thumb);
+          var tag = (f.media[0].kind === 'video' ? 'video' : f.media[0].kind === 'animated' ? 'gif' : '') + (f.media.length > 1 ? ' x' + f.media.length : '');
           return {
             x: j * (cw + 12), w: cw, act: '#/frame/' + f.id,
             paint: function (x, y, hot) {
               frameImg(im, x, y, cw, cw, true, hot);
+              if (tag) {
+                g.font = SM;
+                g.fillStyle = 'rgba(2,3,8,0.8)';
+                g.fillRect(x + 4, y + 4, g.measureText(tag).width + 10, 18);
+                g.fillStyle = C.ink;
+                g.fillText(tag, x + 9, y + 17);
+              }
               g.font = SM;
               g.fillStyle = hot ? C.ink : C.dim;
               g.fillText(fit(day(f.date) + ' ' + str(f.caption), SM, cw), x, y + cw + 16);
@@ -812,13 +813,20 @@
       back('gallery');
       if (!ready(D.gallery, 'gallery/index.json')) return;
       var i = find(D.gallery, id);
-      if (i < 0) return notice('no frame ' + id + ' on the wire.');
-      var f = D.gallery[i], src = ROOT + 'gallery/' + f.dir + '/' + f.image;
-      hero(src, Math.max(220, L.view.h - 150));
+      if (i < 0) return notice('no post ' + id + ' on the wire.');
+      var f = D.gallery[i], base = ROOT + 'gallery/' + f.dir + '/';
+      f.media.forEach(function (m) {
+        hero(base + (m.kind === 'video' ? m.poster : m.src), Math.max(220, L.view.h - 150));
+        if (m.kind === 'video') link('play video ↗', base + m.src);
+        else if (m.kind === 'animated') link('open animation ↗', base + m.src);
+        else link('open full image ↗', base + m.src);
+        gap(8);
+      });
       flow(rows(f.caption, BODY, C.ink, 22, L.view.w));
       flow(rows(day(f.date) + tagline(f.tags), SM, C.dim, 18, L.view.w));
-      gap(10);
-      link('open full image ↗', src);
+      (f.videos || []).forEach(function (v) {
+        link(v.id ? 'youtube video ↗' : 'youtube playlist ↗', v.id ? 'https://www.youtube.com/watch?v=' + v.id + (v.start ? '&t=' + v.start + 's' : '') : 'https://www.youtube.com/playlist?list=' + v.list);
+      });
       pager(D.gallery, i, 'frame');
     }
   };

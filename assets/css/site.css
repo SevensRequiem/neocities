@@ -787,7 +787,23 @@ button.panel-link {
   transition: box-shadow 0.35s ease;
 }
 
-.gallery-tile img {
+.preview-doc {
+  padding: 12px;
+}
+
+.preview-tile {
+  grid-template-columns: 1fr;
+  max-width: 240px;
+  margin: 12px auto 0;
+  padding: 0;
+}
+
+.preview-tile .gallery-tile {
+  cursor: default;
+}
+
+.gallery-tile img,
+.gallery-tile video {
   display: block;
   width: 100%;
   height: 100%;
@@ -2046,7 +2062,8 @@ button.panel-link {
   aspect-ratio: 1;
 }
 
-.feed-tile img {
+.feed-tile img,
+.feed-tile video {
   display: block;
   width: 100%;
   height: 100%;

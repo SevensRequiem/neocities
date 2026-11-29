@@ -162,30 +162,12 @@ body {
   color: var(--accent-violet);
 }
 
-.preview-img {
-  max-width: 100%;
-  border: 1px solid var(--border);
-}
-
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
-  gap: 4px;
-}
-
-.preview-grid img {
+.preview-frame {
   width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
+  height: 70vh;
+  min-height: 420px;
   border: 1px solid var(--border);
-}
-
-.preview-body {
-  overflow-wrap: anywhere;
-}
-
-.preview-body a {
-  color: var(--accent-teal);
+  background: #05060b;
 }
 
 .tag-row {

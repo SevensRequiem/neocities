@@ -11,8 +11,7 @@
   <body>
     <div class="tab-bar" role="tablist" aria-label="post type">
       <button class="tab-btn" type="button" role="tab" id="tab-blog" aria-controls="form-blog" aria-selected="true">weblog</button>
-      <button class="tab-btn" type="button" role="tab" id="tab-gallery" aria-controls="form-gallery" aria-selected="false">gallery</button>
-      <button class="tab-btn" type="button" role="tab" id="tab-memo" aria-controls="form-memo" aria-selected="false">memo</button>
+      <button class="tab-btn" type="button" role="tab" id="tab-share" aria-controls="form-share" aria-selected="false">gallery / memo</button>
       <button class="tab-btn" type="button" role="tab" id="tab-qa" aria-controls="qa-inbox" aria-selected="false">q&amp;a</button>
       <a class="tab-btn" href="/site/" target="_blank" rel="noopener noreferrer">view site</a>
     </div>
@@ -41,8 +40,9 @@
         <button class="submit-btn">post</button>
       </form>
 
-      <form class="post-form" id="form-gallery" action="/gallery" hidden>
-        <label class="field-label">caption<input class="field-input" name="caption" required /></label>
+      <form class="post-form" id="form-share" action="/share" hidden>
+        <label class="field-label">text, markdown, up to 1000 characters, required without files<textarea class="field-input field-memo" name="body"></textarea></label>
+        <span class="field-label" id="share-count">0 / 1000</span>
         <div class="field-label tag-builder">
           tags
           <div class="tag-row tag-picked"></div>
@@ -53,18 +53,7 @@
           </div>
           <input type="hidden" name="tags" />
         </div>
-        <label class="field-label">image, converted to webp<input class="field-input" type="file" name="image" accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff" required /></label>
-        <div class="tag-row">
-          <label class="field-check"><input type="checkbox" name="commit" />git commit</label>
-          <label class="field-check"><input type="checkbox" name="push" />git push</label>
-        </div>
-        <button class="submit-btn">post</button>
-      </form>
-
-      <form class="post-form" id="form-memo" action="/memo" hidden>
-        <label class="field-label">memo, markdown, up to 1000 characters, optional with images<textarea class="field-input field-memo" name="body"></textarea></label>
-        <span class="field-label" id="memo-count">0 / 1000</span>
-        <label class="field-label">images, up to 8, converted to webp<input class="field-input" type="file" name="images" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff" /></label>
+        <label class="field-label">files, up to 8: images, gifs and videos. with files this is a gallery post, without it is a memo<input class="field-input" type="file" name="media" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff,.mp4,.m4v,.mov,.webm,.mkv" /></label>
         <div class="tag-row">
           <label class="field-check"><input type="checkbox" name="commit" />git commit</label>
           <label class="field-check"><input type="checkbox" name="push" />git push</label>
@@ -74,9 +63,7 @@
 
       <section class="preview-card" aria-label="preview">
         <h2 class="panel-title">::PREVIEW</h2>
-        <img class="preview-img" id="preview-img" alt="" hidden />
-        <div class="preview-grid" id="preview-grid" hidden></div>
-        <div class="preview-body" id="preview-body"></div>
+        <iframe class="preview-frame" id="preview-frame" title="preview"></iframe>
       </section>
     </div>
 

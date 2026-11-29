@@ -1,11 +1,9 @@
 (function () {
   var token = document.querySelector('meta[name="poster-token"]').content;
-  var forms = [document.getElementById('form-blog'), document.getElementById('form-gallery'), document.getElementById('form-memo')];
-  var tabs = [document.getElementById('tab-blog'), document.getElementById('tab-gallery'), document.getElementById('tab-memo')];
-  var memoCount = document.getElementById('memo-count');
-  var previewImg = document.getElementById('preview-img');
-  var previewGrid = document.getElementById('preview-grid');
-  var previewBody = document.getElementById('preview-body');
+  var forms = [document.getElementById('form-blog'), document.getElementById('form-share')];
+  var tabs = [document.getElementById('tab-blog'), document.getElementById('tab-share')];
+  var shareCount = document.getElementById('share-count');
+  var frame = document.getElementById('preview-frame');
   var statusLine = document.getElementById('status-line');
 
   var commonTags = JSON.parse(document.querySelector('meta[name="poster-tags"]').content);
@@ -19,7 +17,7 @@
     return chip;
   }
 
-  forms.slice(0, 2).forEach(function (form) {
+  forms.forEach(function (form) {
     var picked = [];
     var fresh = form.querySelector('.tag-new');
 
@@ -69,9 +67,120 @@
     renderTags();
   });
 
-
   var previewTimer = 0;
   var previewSeq = 0;
+  var previewHtml = '';
+  var frameReady = false;
+  var scene = '';
+  var blobs = [];
+
+  frame.addEventListener('load', function () {
+    frameReady = true;
+    scene = '';
+    drawPreview();
+  });
+  frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/site/assets/css/effects.css"><link rel="stylesheet" href="/site/assets/css/site.css"><script src="/site/assets/js/media.js"><\/script></head><body class="preview-doc"><div id="pv"></div></body></html>';
+
+  function activeForm() {
+    return forms.filter(function (f) {
+      return !f.hidden;
+    })[0];
+  }
+
+  function activeFiles(form) {
+    var field = form.elements.media || form.elements.image;
+    return Array.from(field.files);
+  }
+
+  function kindOf(file) {
+    if (/^video\//.test(file.type) || /\.(mp4|m4v|mov|webm|mkv)$/i.test(file.name)) return 'video';
+    return /\.gif$/i.test(file.name) ? 'animated' : 'image';
+  }
+
+  function drawPreview() {
+    if (!frameReady) return;
+    var doc = frame.contentDocument;
+    var rq = frame.contentWindow.rqMedia;
+    var form = activeForm();
+    var files = activeFiles(form);
+    var key = forms.indexOf(form) + ':' + files.map(function (f) {
+      return f.name + f.size + f.lastModified;
+    }).join('|');
+
+    function make(tag, className, text) {
+      var n = doc.createElement(tag);
+      if (className) n.className = className;
+      if (text) n.textContent = text;
+      return n;
+    }
+
+    function mediaNode(url, kind) {
+      var n = kind === 'video' ? make('video') : make('img');
+      n.src = url;
+      if (kind === 'video') {
+        n.muted = true;
+        n.preload = 'metadata';
+      } else {
+        n.alt = '';
+      }
+      return n;
+    }
+
+    if (key !== scene) {
+      scene = key;
+      blobs.forEach(URL.revokeObjectURL);
+      blobs = files.map(function (f) {
+        return URL.createObjectURL(f);
+      });
+      var root = doc.getElementById('pv');
+      var body;
+      if (form === forms[0]) {
+        body = make('div', 'post-body');
+        body.id = 'pv-body';
+        if (files.length) root.replaceChildren(mediaNode(blobs[0], 'image'), body);
+        else root.replaceChildren(body);
+      } else {
+        var strip = make('aside', 'memo-strip memo-hue-0' + (files.length ? ' gallery-strip' : ''));
+        var head = make('header', 'memo-head');
+        head.append(make('span', 'memo-id', '◈ ' + (files.length ? 'GALLERY' : 'MEMO') + '.NEW'));
+        body = make('div', 'memo-body');
+        body.id = 'pv-body';
+        strip.append(head, body);
+        if (files.length) {
+          var kinds = files.map(kindOf);
+          var n = files.length;
+          if (n === 1 && kinds[0] === 'video') {
+            strip.append(rq.player({ src: blobs[0], audio: true }, ''));
+          } else {
+            var grid = make('div', 'feed-media feed-media-' + (n === 1 ? 1 : n === 2 || n === 4 ? 2 : 3));
+            files.forEach(function (f, i) {
+              var tile = make('div', 'feed-tile');
+              tile.append(mediaNode(blobs[i], kinds[i]));
+              if (kinds[i] !== 'image') tile.append(make('span', 'tile-badge tile-kind', kinds[i] === 'video' ? '▶' : 'GIF'));
+              grid.append(tile);
+            });
+            strip.append(grid);
+          }
+          var tiles = make('div', 'gallery-grid preview-tile');
+          var tile = make('div', 'gallery-tile');
+          tile.append(mediaNode(blobs[0], kinds[0]));
+          if (kinds[0] !== 'image') tile.append(make('span', 'tile-badge tile-kind', kinds[0] === 'video' ? '▶' : 'GIF'));
+          if (n > 1) tile.append(make('span', 'tile-badge tile-count', '▣ ' + n));
+          tiles.append(tile);
+          root.replaceChildren(strip, tiles);
+          return fill(doc);
+        }
+        root.replaceChildren(strip);
+      }
+    }
+    fill(doc);
+  }
+
+  function fill(doc) {
+    var body = doc.getElementById('pv-body');
+    body.innerHTML = previewHtml;
+    body.hidden = !previewHtml;
+  }
 
   function fetchPreview(text) {
     var seq = ++previewSeq;
@@ -86,36 +195,22 @@
       .then(function (out) {
         if (seq !== previewSeq) return;
         if (out.error) throw new Error(out.error);
-        previewBody.innerHTML = out.html;
+        previewHtml = out.html;
+        drawPreview();
       })
       .catch(function (err) {
-        if (seq === previewSeq) previewBody.textContent = 'preview lost: ' + err.message;
+        if (seq !== previewSeq) return;
+        previewHtml = '<p>preview lost: ' + err.message.replace(/[&<>]/g, '') + '</p>';
+        drawPreview();
       });
   }
 
   function renderPreview() {
-    var form = forms.filter(function (f) {
-      return !f.hidden;
-    })[0];
-    var text = form.elements.body ? form.elements.body.value : form.elements.caption.value;
+    var form = activeForm();
     clearTimeout(previewTimer);
-    previewTimer = setTimeout(fetchPreview, 250, text);
-    memoCount.textContent = [...forms[2].elements.body.value.trim()].length + ' / 1000';
-    var file = form.elements.image && form.elements.image.files[0];
-    URL.revokeObjectURL(previewImg.src);
-    previewImg.hidden = !file;
-    if (file) previewImg.src = URL.createObjectURL(file);
-    previewGrid.querySelectorAll('img').forEach(function (img) {
-      URL.revokeObjectURL(img.src);
-    });
-    var files = form.elements.images ? Array.from(form.elements.images.files) : [];
-    previewGrid.hidden = !files.length;
-    previewGrid.replaceChildren.apply(previewGrid, files.map(function (f) {
-      var img = document.createElement('img');
-      img.src = URL.createObjectURL(f);
-      img.alt = '';
-      return img;
-    }));
+    previewTimer = setTimeout(fetchPreview, 250, form.elements.body.value);
+    shareCount.textContent = [...forms[1].elements.body.value.trim()].length + ' / 1000';
+    drawPreview();
   }
 
   var workspace = document.querySelector('.workspace');
@@ -240,7 +335,7 @@
       var button = form.querySelector('.submit-btn');
       button.disabled = true;
       statusLine.className = 'status-line';
-      statusLine.textContent = 'writing...';
+      statusLine.textContent = form.elements.media && form.elements.media.files.length ? 'converting media, this can take several minutes...' : 'writing...';
       fetch(form.getAttribute('action'), {
         method: 'POST',
         headers: { 'X-Poster-Token': token },
