@@ -43,19 +43,32 @@ jobs:
           api=https://neocities.org/api
           auth="Authorization: Bearer $NEOCITIES_API_KEY"
 
-          curl -fsS -H "$auth" "$api/list" \
+          curl -fsS --max-time 900 -H "$auth" "$api/list" \
             | jq -r '.files[] | select(.is_directory | not) | "\(.sha1_hash)  \(.path)"' \
             | sort > "$RUNNER_TEMP/remote"
           find index.html shrine.html robots.txt sitemap.xml feed.xml llms.txt stories.xml assets blog gallery stories memos themes -type f -print0 \
             | xargs -0 sha1sum | sort > "$RUNNER_TEMP/local"
 
           comm -23 "$RUNNER_TEMP/local" "$RUNNER_TEMP/remote" | cut -c43- > "$RUNNER_TEMP/upload"
-          while mapfile -t -n 20 batch && ((${#batch[@]})); do
+          # neocities rejects an upload request whose files total over 10**8 bytes
+          batch=()
+          total=0
+          flush() {
+            ((${#batch[@]})) || return 0
             args=()
             for f in "${batch[@]}"; do args+=(-F "$f=@$f"); done
-            curl -fsS -o /dev/null -H "$auth" "${args[@]}" "$api/upload"
+            curl -fsS --max-time 900 -o /dev/null -H "$auth" "${args[@]}" "$api/upload"
             printf 'uploaded %s\n' "${batch[@]}"
+            batch=()
+            total=0
+          }
+          while IFS= read -r f; do
+            size=$(stat -c %s "$f")
+            if ((${#batch[@]} >= 20 || total + size > 90000000)); then flush; fi
+            batch+=("$f")
+            total=$((total + size))
           done < "$RUNNER_TEMP/upload"
+          flush
 
           # only prune inside the directories this repo owns; anything else on the site is left alone
           cut -c43- "$RUNNER_TEMP/local" | sort > "$RUNNER_TEMP/local-paths"
@@ -64,6 +77,6 @@ jobs:
           while mapfile -t -n 50 batch && ((${#batch[@]})); do
             args=()
             for f in "${batch[@]}"; do args+=(--data-urlencode "filenames[]=$f"); done
-            curl -fsS -o /dev/null -H "$auth" "${args[@]}" "$api/delete"
+            curl -fsS --max-time 900 -o /dev/null -H "$auth" "${args[@]}" "$api/delete"
             printf 'deleted %s\n' "${batch[@]}"
           done < "$RUNNER_TEMP/delete"

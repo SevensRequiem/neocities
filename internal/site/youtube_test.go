@@ -55,7 +55,7 @@ func TestRender_EmbedsYouTubeInPlace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(got) != strings.TrimSuffix(tc.want, "\n")+"\n" ||!reflect.DeepEqual(videos, tc.videos) {
+			if string(got) != strings.TrimSuffix(tc.want, "\n")+"\n" || !reflect.DeepEqual(videos, tc.videos) {
 				t.Errorf("render(%q)\n got %s %v\nwant %s %v", tc.body, got, videos, tc.want, tc.videos)
 			}
 			if again := embedSanitizer.Sanitize(string(got)); again != string(got) {

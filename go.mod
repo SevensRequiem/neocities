@@ -5,7 +5,7 @@ go 1.26
 require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/yuin/goldmark v1.8.1
-	golang.org/x/net v0.26.0
+	golang.org/x/net v0.57.0
 )
 
 require (

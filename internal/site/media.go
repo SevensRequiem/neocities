@@ -51,7 +51,7 @@ var threads = max(1, runtime.NumCPU()*9/10)
 // run executes name with args, never through a shell, and returns its stdout.
 // The tool's stderr goes to the log, not to the client.
 func run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- name is a fixed tool, args are a list with no shell, and paths are our own temp files
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -172,7 +172,7 @@ func animatedFrames(ctx context.Context, coder, tmp string) (bool, float64, erro
 	if n, _, _ := strings.Cut(string(out), "\n"); n == "1" {
 		return false, 0, nil
 	}
-	out, err = magick(ctx, limits("256MiB", "1GiB"), "identify", "-ping", "-format", "%W %H %T\n", coder+":"+tmp)
+	out, err = magick(ctx, nil, slices.Concat([]string{"identify"}, limits("256MiB", "1GiB"), []string{"-ping", "-format", "%W %H %T\n", coder + ":" + tmp})...)
 	if err != nil {
 		return false, 0, err
 	}
@@ -414,7 +414,7 @@ func ingestVideo(ctx context.Context, tmp, demuxer, dir, base string) (Media, er
 		return Media{}, err
 	}
 	for _, v := range [][2]string{{m.Poster, "1280x1280>"}, {m.Thumb, "800x800>"}} {
-		f, err := os.Open(still)
+		f, err := os.Open(still) // #nosec G304 -- still is the staged upload's own temp name plus .png
 		if err != nil {
 			return Media{}, err
 		}

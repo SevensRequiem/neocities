@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -75,8 +76,23 @@ func main() {
 		fmt.Fprintln(os.Stderr, "read poster/.env:", err)
 		os.Exit(1)
 	}
-	if _, err := exec.LookPath("magick"); err != nil {
-		fmt.Fprintln(os.Stderr, "magick (ImageMagick 7) is required for webp conversion")
+	for _, tool := range []string{"magick", "ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			fmt.Fprintln(os.Stderr, tool+" is required: ImageMagick 7 converts images, ffmpeg transcodes video")
+			os.Exit(1)
+		}
+	}
+	// Uploads are staged and transcoded under TMPDIR, which is tmpfs by
+	// default: keep them on disk in the repo's ignored .tmp.
+	tmp, err := filepath.Abs(".tmp")
+	if err == nil {
+		err = os.MkdirAll(tmp, 0o700)
+	}
+	if err == nil {
+		err = os.Setenv("TMPDIR", tmp)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "prepare .tmp:", err)
 		os.Exit(1)
 	}
 
@@ -86,7 +102,8 @@ func main() {
 		os.Exit(1)
 	}
 	page := template.Must(template.New("ui").Parse(uiHTML))
-	auth := site.Auth(host, token)
+	auth := site.Auth(host, token, 64<<20, 2*time.Minute)
+	share := site.Auth(host, token, 2<<30, 60*time.Minute)
 
 	mux := http.NewServeMux()
 	site.Mount(mux)
@@ -111,12 +128,20 @@ func main() {
 			return cmp.Or(cmp.Compare(uses[b], uses[a]), cmp.Compare(a, b))
 		})
 		tagJSON, err := json.Marshal(tags)
-		return map[string]any{"Token": token, "Tags": string(tagJSON)}, err
+		if err != nil {
+			return nil, err
+		}
+		next := map[string]int{}
+		for key, path := range map[string]string{"NextPost": "blog/all.json", "NextMemo": "memos/index.json", "NextGallery": "gallery/index.json"} {
+			if _, _, next[key], err = site.ReadIndex(path); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"Token": token, "Tags": string(tagJSON), "NextPost": next["NextPost"], "NextMemo": next["NextMemo"], "NextGallery": next["NextGallery"]}, nil
 	}))
 	mux.HandleFunc("POST /preview", auth(site.Preview))
 	mux.HandleFunc("POST /blog", auth(site.Locked(postBlog)))
-	mux.HandleFunc("POST /gallery", auth(site.Locked(postGallery)))
-	mux.HandleFunc("POST /memo", auth(site.Locked(postMemo)))
+	mux.HandleFunc("POST /share", share(postShare))
 	mux.HandleFunc("GET /qa/inbox", auth(proxyQA))
 	mux.HandleFunc("PUT /qa/{id}", auth(proxyQA))
 	mux.HandleFunc("DELETE /qa/{id}", auth(proxyQA))
@@ -181,35 +206,135 @@ func postBlog(w http.ResponseWriter, r *http.Request) {
 	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), paths...))
 }
 
-func postGallery(w http.ResponseWriter, r *http.Request) {
-	caption := strings.TrimSpace(r.FormValue("caption"))
-	upload, _, err := r.FormFile("image")
-	if caption == "" || err != nil {
-		site.Reply(w, http.StatusBadRequest, "error", "caption and image are required")
+// maxFiles caps one post's uploads.
+const maxFiles = 8
+
+// postShare publishes a memo when it carries no file and a gallery post when it
+// does. Conversion (a transcode can take minutes) runs in a staging dir before
+// the site lock is taken, so the writer and blog posts are never blocked on it.
+// BuildSite fills the derived fields, so a failed build puts the old index
+// back instead of leaving a post the homepage cannot show.
+func postShare(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(32 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			site.Reply(w, http.StatusRequestEntityTooLarge, "error", "upload is over 2 GiB")
+			return
+		}
+		site.Reply(w, http.StatusBadRequest, "error", "could not read the upload")
 		return
 	}
-	defer upload.Close()
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	body := strings.TrimSpace(strings.ReplaceAll(r.FormValue("body"), "\r\n", "\n"))
+	var uploads []*multipart.FileHeader
+	if r.MultipartForm != nil {
+		uploads = r.MultipartForm.File["media"]
+	}
+	switch {
+	case utf8.RuneCountInString(body) > 1000:
+		site.Reply(w, http.StatusBadRequest, "error", "text is up to 1000 characters")
+		return
+	case len(uploads) > maxFiles:
+		site.Reply(w, http.StatusBadRequest, "error", fmt.Sprintf("a post holds up to %d files", maxFiles))
+		return
+	case body == "" && len(uploads) == 0:
+		site.Reply(w, http.StatusBadRequest, "error", "write something or attach a file")
+		return
+	}
+	commit, push := r.FormValue("commit") != "", r.FormValue("push") != ""
+	date := time.Now().UTC().Format(time.RFC3339)
+
+	if len(uploads) == 0 {
+		release, err := site.Lock()
+		if err != nil {
+			site.Fail(w, "lock site", err)
+			return
+		}
+		defer release()
+		raw, index, id, err := site.ReadIndex("memos/index.json")
+		if err != nil {
+			site.Fail(w, "read memos", err)
+			return
+		}
+		pages, err := site.Apply(func() error {
+			return site.WriteIndex("memos/index.json", index, site.Memo{ID: id, Date: date, Body: body})
+		}, func() error {
+			return site.WriteFile("memos/index.json", raw)
+		})
+		if err != nil {
+			site.Fail(w, "publish memo", err)
+			return
+		}
+		name := fmt.Sprintf("memo: %03d", id)
+		site.Reply(w, http.StatusOK, "done", name+" written"+site.Publish(r.Context(), commit, push, name, append([]string{"memos/index.json"}, pages...)...))
+		return
+	}
+
+	if err := os.MkdirAll(".tmp", 0o700); err != nil {
+		site.Fail(w, "create staging dir", err)
+		return
+	}
+	staging, err := os.MkdirTemp(".tmp", "share-")
+	if err != nil {
+		site.Fail(w, "create staging dir", err)
+		return
+	}
+	defer os.RemoveAll(staging)
+	media := make([]site.Media, 0, len(uploads))
+	for n, header := range uploads {
+		upload, err := header.Open()
+		if err != nil {
+			site.Fail(w, "read upload", err)
+			return
+		}
+		m, err := site.Ingest(r.Context(), upload, staging, strconv.Itoa(n+1))
+		upload.Close()
+		var rejected site.Rejected
+		if errors.As(err, &rejected) {
+			site.Reply(w, http.StatusBadRequest, "error", fmt.Sprintf("file %d: %s", n+1, rejected))
+			return
+		}
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			site.Reply(w, http.StatusRequestEntityTooLarge, "error", "upload is over 2 GiB")
+			return
+		}
+		if err != nil {
+			site.Fail(w, "convert file", err)
+			return
+		}
+		media = append(media, m)
+	}
+
+	release, err := site.Lock()
+	if err != nil {
+		site.Fail(w, "lock site", err)
+		return
+	}
+	defer release()
 	raw, index, id, err := site.ReadIndex("gallery/index.json")
 	if err != nil {
 		site.Fail(w, "read gallery index", err)
 		return
 	}
+	words := strings.Fields(site.Plain(body))
 	entry := site.GalleryEntry{
-		ID:      id,
-		Dir:     site.DirName(id, caption),
-		Caption: caption,
-		Date:    time.Now().UTC().Format(time.RFC3339),
-		Tags:    site.SplitTags(r.FormValue("tags")),
-		Image:   "image.webp",
-		Thumb:   "thumb.webp",
+		ID:    id,
+		Dir:   site.DirName(id, strings.Join(words[:min(8, len(words))], " ")),
+		Date:  date,
+		Tags:  site.SplitTags(r.FormValue("tags")),
+		Body:  body,
+		Media: media,
 	}
 	dir := filepath.Join("gallery", entry.Dir)
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		site.Fail(w, "create gallery dir", err)
+	if err := os.Chmod(staging, 0o755); err != nil { // #nosec G302 -- becomes a public site directory; MkdirTemp makes it 0700
+		site.Fail(w, "publish gallery post", err)
 		return
 	}
-	if err := site.ConvertFrame(r.Context(), upload, dir, site.Frame{Image: entry.Image, Thumb: entry.Thumb}); err != nil {
-		site.Fail(w, "convert image", errors.Join(err, os.RemoveAll(dir)))
+	if err := os.Rename(staging, dir); err != nil {
+		site.Fail(w, "publish gallery post", err)
 		return
 	}
 	pages, err := site.Apply(func() error {
@@ -218,77 +343,11 @@ func postGallery(w http.ResponseWriter, r *http.Request) {
 		return errors.Join(site.WriteFile("gallery/index.json", raw), os.RemoveAll(dir))
 	})
 	if err != nil {
-		site.Fail(w, "publish gallery item", err)
+		site.Fail(w, "publish gallery post", err)
 		return
 	}
-	paths := append([]string{dir, "gallery/index.json"}, pages...)
-	site.Reply(w, http.StatusOK, "done", "written to "+dir+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", "post: "+filepath.ToSlash(dir), paths...))
-}
-
-// maxMemoImages caps one memo's uploads; the request body cap is 64 MiB.
-const maxMemoImages = 8
-
-// postMemo prepends a memo with up to maxMemoImages pictures. BuildSite fills
-// its html, so a failed build puts the old index back instead of leaving a
-// memo the homepage cannot show.
-func postMemo(w http.ResponseWriter, r *http.Request) {
-	body := strings.TrimSpace(strings.ReplaceAll(r.FormValue("body"), "\r\n", "\n"))
-	var uploads []*multipart.FileHeader
-	if r.MultipartForm != nil {
-		uploads = r.MultipartForm.File["images"]
-	}
-	if n := utf8.RuneCountInString(body); n > 1000 || (n == 0 && len(uploads) == 0) {
-		site.Reply(w, http.StatusBadRequest, "error", "a memo is up to 1000 characters, and needs text or an image")
-		return
-	}
-	if len(uploads) > maxMemoImages {
-		site.Reply(w, http.StatusBadRequest, "error", fmt.Sprintf("a memo holds up to %d images", maxMemoImages))
-		return
-	}
-	raw, index, id, err := site.ReadIndex("memos/index.json")
-	if err != nil {
-		site.Fail(w, "read memos", err)
-		return
-	}
-	memo := site.Memo{ID: id, Date: time.Now().UTC().Format(time.RFC3339), Body: body}
-	dir := site.MemoDir(id)
-	if len(uploads) > 0 {
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			site.Fail(w, "create memo dir", err)
-			return
-		}
-		for n, header := range uploads {
-			frame := site.Frame{Image: fmt.Sprintf("%d.webp", n+1), Thumb: fmt.Sprintf("%d-thumb.webp", n+1)}
-			upload, err := header.Open()
-			if err == nil {
-				err = site.ConvertFrame(r.Context(), upload, dir, frame)
-				upload.Close()
-			}
-			if err != nil {
-				site.Fail(w, "convert image", errors.Join(err, os.RemoveAll(dir)))
-				return
-			}
-			memo.Images = append(memo.Images, frame)
-		}
-	}
-	pages, err := site.Apply(func() error {
-		return site.WriteIndex("memos/index.json", index, memo)
-	}, func() error {
-		if len(memo.Images) == 0 {
-			return site.WriteFile("memos/index.json", raw)
-		}
-		return errors.Join(site.WriteFile("memos/index.json", raw), os.RemoveAll(dir))
-	})
-	if err != nil {
-		site.Fail(w, "publish memo", err)
-		return
-	}
-	paths := []string{"memos/index.json"}
-	if len(memo.Images) > 0 {
-		paths = append(paths, dir)
-	}
-	name := fmt.Sprintf("memo: %03d", id)
-	site.Reply(w, http.StatusOK, "done", name+" written"+site.Publish(r.Context(), r.FormValue("commit") != "", r.FormValue("push") != "", name, append(paths, pages...)...))
+	name := "post: " + filepath.ToSlash(dir)
+	site.Reply(w, http.StatusOK, "done", fmt.Sprintf("%s written, %d file(s)%s", name, len(media), site.Publish(r.Context(), commit, push, name, append([]string{dir, "gallery/index.json"}, pages...)...)))
 }
 
 // proxyQA forwards Q&A moderation to the worker so the admin token stays in
