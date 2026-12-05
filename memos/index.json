@@ -1,5 +1,20 @@
 [
   {
+    "id": 43,
+    "date": "2026-12-05T23:20:48Z",
+    "body": "https://x.com/SevensRequiem/status/2129254834075513173",
+    "xposts": [
+      {
+        "id": "2129254834075513173",
+        "user": "SevensRequiem",
+        "name": "::Requiem",
+        "date": "2026-12-05T16:41:26Z",
+        "text": "i'm learning computer science, in the reverse direction, without college or books. through pattern recognition i'm actually picking up on concepts and patterns. its happeniiiiing im becoming a cs wizard. i must absorb more"
+      }
+    ],
+    "html": "<div class=\"xpost\"><a class=\"xpost-head\" href=\"https://x.com/SevensRequiem/status/2129254834075513173\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"xpost-avatar\" src=\"memos/x/2129254834075513173/avatar.webp\" alt=\"\" loading=\"lazy\"/><span class=\"xpost-name\">::Requiem</span><span class=\"xpost-user\">@SevensRequiem</span></a><p class=\"xpost-text\">i&#39;m learning computer science, in the reverse direction, without college or books. through pattern recognition i&#39;m actually picking up on concepts and patterns. its happeniiiiing im becoming a cs wizard. i must absorb more</p><a class=\"xpost-foot\" href=\"https://x.com/SevensRequiem/status/2129254834075513173\" rel=\"noreferrer noopener\" target=\"_blank\"><time class=\"xpost-date\" datetime=\"2026-12-05T16:41:26Z\">2026.12.05 16:41</time> :: view on x</a></div>\n"
+  },
+  {
     "id": 42,
     "date": "2026-12-05T23:20:36Z",
     "body": "https://x.com/SevensRequiem/status/2129109879931461687",
