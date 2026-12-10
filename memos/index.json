@@ -1,5 +1,20 @@
 [
   {
+    "id": 44,
+    "date": "2026-12-10T07:05:12Z",
+    "body": "https://x.com/SevensRequiem/status/2130919135068516670",
+    "xposts": [
+      {
+        "id": "2130919135068516670",
+        "user": "SevensRequiem",
+        "name": "::Requiem",
+        "date": "2026-12-10T06:54:47Z",
+        "text": "[new niche] i'm making a 7b param chatbot soon i hope\ncore: compsci, earlynet, anime, maths and physics\npersonality: between lain and c.c/c2"
+      }
+    ],
+    "html": "<div class=\"xpost\"><a class=\"xpost-head\" href=\"https://x.com/SevensRequiem/status/2130919135068516670\" rel=\"noreferrer noopener\" target=\"_blank\"><img class=\"xpost-avatar\" src=\"memos/x/2130919135068516670/avatar.webp\" alt=\"\" loading=\"lazy\"/><span class=\"xpost-name\">::Requiem</span><span class=\"xpost-user\">@SevensRequiem</span></a><p class=\"xpost-text\">[new niche] i&#39;m making a 7b param chatbot soon i hope\ncore: compsci, earlynet, anime, maths and physics\npersonality: between lain and c.c/c2</p><a class=\"xpost-foot\" href=\"https://x.com/SevensRequiem/status/2130919135068516670\" rel=\"noreferrer noopener\" target=\"_blank\"><time class=\"xpost-date\" datetime=\"2026-12-10T06:54:47Z\">2026.12.10 06:54</time> :: view on x</a></div>\n"
+  },
+  {
     "id": 43,
     "date": "2026-12-05T23:20:48Z",
     "body": "https://x.com/SevensRequiem/status/2129254834075513173",
