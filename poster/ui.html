@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="poster-token" content="{{.Token}}" />
+    <meta name="poster-tags" content="{{.Tags}}" />
+    <title>poster</title>
+    <link rel="stylesheet" href="/ui.css" />
+  </head>
+  <body>
+    <div class="tab-bar" role="tablist" aria-label="post type">
+      <button class="tab-btn" type="button" role="tab" id="tab-blog" aria-controls="form-blog" aria-selected="true">weblog</button>
+      <button class="tab-btn" type="button" role="tab" id="tab-share" aria-controls="form-share" aria-selected="false">gallery / memo</button>
+      <button class="tab-btn" type="button" role="tab" id="tab-qa" aria-controls="qa-inbox" aria-selected="false">q&amp;a</button>
+      <a class="tab-btn" href="/site/" target="_blank" rel="noopener noreferrer">view site</a>
+    </div>
+
+    <div class="workspace">
+      <form class="post-form" id="form-blog" action="/blog">
+        <label class="field-label">title<input class="field-input" name="title" required /></label>
+        <div class="field-label tag-builder">
+          tags
+          <div class="tag-row tag-picked"></div>
+          <div class="tag-row tag-common"></div>
+          <div class="tag-row">
+            <input class="field-input tag-new" placeholder="new tag" aria-label="new tag" />
+            <button class="tag-chip tag-add" type="button">+ add</button>
+          </div>
+          <input type="hidden" name="tags" />
+        </div>
+        <label class="field-label">quote<input class="field-input" name="quote" /></label>
+        <label class="field-label">author<input class="field-input" name="author" value="requiem" /></label>
+        <label class="field-label">image, converted to webp<input class="field-input" type="file" name="image" accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff" /></label>
+        <label class="field-label">body, markdown<textarea class="field-input field-body" name="body" required></textarea></label>
+        <div class="tag-row">
+          <label class="field-check"><input type="checkbox" name="commit" />git commit</label>
+          <label class="field-check"><input type="checkbox" name="merge" />merge to main</label>
+          <label class="field-check"><input type="checkbox" name="push" />git push</label>
+        </div>
+        <button class="submit-btn">post</button>
+      </form>
+
+      <form class="post-form" id="form-share" action="/share" hidden>
+        <label class="field-label">text, markdown, up to 1000 characters, required without files<textarea class="field-input field-memo" name="body"></textarea></label>
+        <span class="field-label" id="share-count">0 / 1000</span>
+        <div class="field-label tag-builder">
+          tags
+          <div class="tag-row tag-picked"></div>
+          <div class="tag-row tag-common"></div>
+          <div class="tag-row">
+            <input class="field-input tag-new" placeholder="new tag" aria-label="new tag" />
+            <button class="tag-chip tag-add" type="button">+ add</button>
+          </div>
+          <input type="hidden" name="tags" />
+        </div>
+        <label class="field-label">files, up to 8: images, gifs and videos. with files this is a gallery post, without it is a memo<input class="field-input" type="file" name="media" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.bmp,.tif,.tiff,.mp4,.m4v,.mov,.webm,.mkv" /></label>
+        <div class="tag-row">
+          <label class="field-check"><input type="checkbox" name="commit" />git commit</label>
+          <label class="field-check"><input type="checkbox" name="merge" />merge to main</label>
+          <label class="field-check"><input type="checkbox" name="push" />git push</label>
+        </div>
+        <button class="submit-btn">post</button>
+      </form>
+
+      <section class="preview-card" aria-label="preview">
+        <h2 class="panel-title">::PREVIEW</h2>
+        <iframe class="preview-frame" id="preview-frame" title="preview"></iframe>
+      </section>
+    </div>
+
+    <section class="qa-inbox" id="qa-inbox" aria-label="questions" hidden>
+      <div class="tag-row">
+        <h2 class="panel-title">::INBOX</h2>
+        <button class="tag-chip" type="button" id="qa-refresh">refresh</button>
+      </div>
+      <div class="qa-items" id="qa-items"></div>
+    </section>
+
+    <p class="status-line" id="status-line" role="status"></p>
+
+    <script src="/ui.js"></script>
+  </body>
+</html>
